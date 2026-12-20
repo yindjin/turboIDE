@@ -1,0 +1,149 @@
+#include "editor/FileIO.h"
+
+#include <wx/file.h>
+#include <wx/filename.h>
+#include <wx/stc/stc.h>
+#include <wx/strconv.h>
+
+const char* EncodingName(Encoding e) {
+    switch (e) {
+        case Encoding::Utf8: return "UTF-8";
+        case Encoding::Utf8Bom: return "UTF-8 BOM";
+        case Encoding::Utf16LE: return "UTF-16 LE";
+        case Encoding::Utf16BE: return "UTF-16 BE";
+        case Encoding::Latin1: return "Latin-1";
+    }
+    return "UTF-8";
+}
+
+bool IsValidUtf8(const char* p, size_t n) {
+    const unsigned char* s = reinterpret_cast<const unsigned char*>(p);
+    size_t i = 0;
+    while (i < n) {
+        unsigned char c = s[i];
+        if (c < 0x80) { ++i; continue; }
+        int len = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+        if (len == 0 || i + len > n) return false;
+        for (int k = 1; k < len; ++k)
+            if ((s[i + k] & 0xC0) != 0x80) return false;
+        i += len;
+    }
+    return true;
+}
+
+int DetectEol(const char* p, size_t n) {
+    size_t crlf = 0, lf = 0, cr = 0;
+    n = n > (1u << 20) ? (1u << 20) : n;
+    for (size_t i = 0; i < n; ++i) {
+        if (p[i] == '\r') {
+            if (i + 1 < n && p[i + 1] == '\n') { ++crlf; ++i; }
+            else ++cr;
+        } else if (p[i] == '\n') ++lf;
+    }
+    if (crlf > lf && crlf >= cr) return wxSTC_EOL_CRLF;
+    if (cr > lf && cr > crlf) return wxSTC_EOL_CR;
+    if (lf == 0 && crlf == 0 && cr == 0) {
+#ifdef __WXMSW__
+        return wxSTC_EOL_CRLF;
+#endif
+    }
+    return wxSTC_EOL_LF;
+}
+
+wxDateTime FileMTime(const wxString& path) {
+    wxFileName fn(path);
+    return fn.FileExists() ? fn.GetModificationTime() : wxDateTime();
+}
+
+long long FileSize(const wxString& path) {
+    wxULongLong s = wxFileName::GetSize(path);
+    return s == wxInvalidSize ? -1 : static_cast<long long>(s.GetValue());
+}
+
+static std::string FromWide(const wxMBConv& conv, const char* p, size_t n) {
+    size_t outLen = 0;
+    wxWCharBuffer w = conv.cMB2WC(p, n, &outLen);
+    if (!w.data() || outLen == wxCONV_FAILED) return {};
+    wxString s(w.data(), outLen);
+    wxScopedCharBuffer u = s.utf8_str();
+    return std::string(u.data(), u.length());
+}
+
+bool ReadTextFile(const wxString& path, LoadedFile* out, wxString* err) {
+    wxFile f;
+    if (!f.Open(path, wxFile::read)) {
+        if (err) *err = "tidak bisa membuka file";
+        return false;
+    }
+    wxFileOffset len = f.Length();
+    std::string raw;
+    raw.resize(static_cast<size_t>(len > 0 ? len : 0));
+    if (len > 0 && f.Read(&raw[0], raw.size()) != static_cast<ssize_t>(raw.size())) {
+        if (err) *err = "gagal membaca file";
+        return false;
+    }
+    const unsigned char* b = reinterpret_cast<const unsigned char*>(raw.data());
+    if (raw.size() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+        out->enc = Encoding::Utf8Bom;
+        out->utf8 = raw.substr(3);
+    } else if (raw.size() >= 2 && b[0] == 0xFF && b[1] == 0xFE) {
+        out->enc = Encoding::Utf16LE;
+        out->utf8 = FromWide(wxMBConvUTF16LE(), raw.data() + 2, raw.size() - 2);
+    } else if (raw.size() >= 2 && b[0] == 0xFE && b[1] == 0xFF) {
+        out->enc = Encoding::Utf16BE;
+        out->utf8 = FromWide(wxMBConvUTF16BE(), raw.data() + 2, raw.size() - 2);
+    } else {
+        size_t probe = raw.size() < 8192 ? raw.size() : 8192;
+        out->binary = raw.find('\0') < probe;
+        if (IsValidUtf8(raw.data(), raw.size())) {
+            out->enc = Encoding::Utf8;
+            out->utf8.swap(raw);
+        } else {
+            out->enc = Encoding::Latin1;  // setiap byte valid → tidak ada data yang hilang
+            std::string u;
+            u.reserve(raw.size() + raw.size() / 8);
+            for (unsigned char c : raw) {
+                if (c < 0x80) u.push_back(static_cast<char>(c));
+                else { u.push_back(static_cast<char>(0xC0 | (c >> 6))); u.push_back(static_cast<char>(0x80 | (c & 0x3F))); }
+            }
+            out->utf8.swap(u);
+        }
+    }
+    out->eol = DetectEol(out->utf8.data(), out->utf8.size());
+    return true;
+}
+
+bool WriteTextFile(const wxString& path, const char* utf8, size_t len, Encoding enc, wxString* err) {
+    std::string bytes;
+    if (enc == Encoding::Utf8 || enc == Encoding::Utf8Bom) {
+        if (enc == Encoding::Utf8Bom) bytes = "\xEF\xBB\xBF";
+        bytes.append(utf8, len);
+    } else {
+        wxString s = wxString::FromUTF8(utf8, len);
+        size_t outLen = 0;
+        wxCharBuffer buf;
+        if (enc == Encoding::Latin1) {
+            wxCSConv conv(wxFONTENCODING_ISO8859_1);
+            buf = conv.cWC2MB(s.wc_str(), s.length(), &outLen);
+        } else if (enc == Encoding::Utf16LE) {
+            bytes = "\xFF\xFE";
+            buf = wxMBConvUTF16LE().cWC2MB(s.wc_str(), s.length(), &outLen);
+        } else {
+            bytes = "\xFE\xFF";
+            buf = wxMBConvUTF16BE().cWC2MB(s.wc_str(), s.length(), &outLen);
+        }
+        if (!buf.data() || outLen == wxCONV_FAILED) {
+            if (err) *err = wxString::Format("teks berisi karakter yang tidak bisa disimpan sebagai %s — ganti encoding ke UTF-8",
+                                             EncodingName(enc));
+            return false;
+        }
+        bytes.append(buf.data(), outLen);
+    }
+    // Tulis ke file sementara lalu rename: file lama aman kalau terjadi crash.
+    wxTempFile tmp;
+    if (!tmp.Open(path) || !tmp.Write(bytes.data(), bytes.size()) || !tmp.Commit()) {
+        if (err) *err = "gagal menulis file (izin akses / disk penuh?)";
+        return false;
+    }
+    return true;
+}

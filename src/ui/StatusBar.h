@@ -1,0 +1,30 @@
+#pragma once
+#include <wx/window.h>
+
+#include <functional>
+
+// Status bar digambar sendiri: posisi, encoding, EOL, indent, bahasa (bisa
+// diklik untuk diganti), pesan, dan RAM turboIDE sendiri.
+class StatusBar : public wxWindow {
+public:
+    enum Field { Pos, Encoding, Eol, Indent, Lang, Message, Ram, FieldCount };
+    enum Tone { ToneNormal, ToneOk, ToneError, ToneBusy };
+
+    explicit StatusBar(wxWindow* parent);
+    void SetText(Field f, const wxString& text);
+    void SetMessage(const wxString& text, Tone tone = ToneNormal);
+    void ApplyTheme();
+
+    std::function<void(Field, const wxPoint& screenPos)> onClick;
+
+private:
+    void Relayout();
+    void OnPaint(wxPaintEvent&);
+    void OnMouse(wxMouseEvent& e);
+    bool Clickable(int f) const { return f == Encoding || f == Eol || f == Indent || f == Lang; }
+
+    wxString m_text[FieldCount];
+    wxRect m_rect[FieldCount];
+    Tone m_tone = ToneNormal;
+    int m_hover = -1;
+};

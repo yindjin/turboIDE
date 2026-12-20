@@ -1,0 +1,102 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write  # lampirkan installer ke GitHub Release saat push tag v*
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Batas RAM (MB) untuk uji --selftest-memory. macOS terukur ±42 MB
+          # (jendela 1240×800 di Retina); Windows/Linux belum terukur —
+          # perketat setelah angka pertama dari CI keluar.
+          - { name: Windows x64, os: windows-latest, ram: 40, exe: build/turboIDE.exe }
+          - { name: macOS universal, os: macos-latest, ram: 50, exe: build/turboIDE.app/Contents/MacOS/turboIDE }
+          - { name: Linux x64 (GTK3), os: ubuntu-24.04, ram: 60, exe: build/turboIDE }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev libcurl4-openssl-dev xvfb
+
+      - name: Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: MSVC environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        run: choco install innosetup --no-progress -y
+
+      - name: Cache wxWidgets (statis + patch)
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: wx-3.4.0-${{ runner.os }}-${{ hashFiles('cmake/PatchWx.cmake', 'CMakeLists.txt') }}
+
+      - name: Configure
+        shell: bash
+        run: |
+          extra=""
+          if [ "$RUNNER_OS" = "macOS" ]; then extra='-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'; fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTURBO_TESTS=ON ${extra:+"$extra"}
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: RAM gate (macOS)
+        if: runner.os == 'macOS'
+        run: ${{ matrix.exe }} --selftest-memory=${{ matrix.ram }} tests/UnitTests.cpp
+
+      - name: RAM gate (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ${{ matrix.exe }} --selftest-memory=${{ matrix.ram }} tests/UnitTests.cpp
+
+      - name: RAM gate (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "${{ matrix.exe }}" -ArgumentList "--selftest-memory=${{ matrix.ram }}","tests/UnitTests.cpp" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "RAM melewati batas"; exit 1 }
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          case "$RUNNER_OS" in
+            macOS)   ditto -c -k --keepParent build/turboIDE.app dist/turboIDE-macos-universal.zip ;;
+            Windows) cmake --build build --target installer && cp build/dist/*-setup.exe dist/ ;;
+            Linux)   tar -czf dist/turboIDE-linux-x86_64.tar.gz -C build turboIDE -C ../resources/linux turboide.desktop ;;
+          esac
+          ls -la dist
+
+      # Catatan: GitHub selalu membungkus artifact Actions dalam .zip saat diunduh.
+      # Installer .exe mentah tersedia di GitHub Release (push tag v*).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turboIDE-${{ runner.os }}
+          path: dist/*
+
+      - name: Release (tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

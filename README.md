@@ -1,0 +1,148 @@
+# turboIDE
+
+> **Buka, tulis, compile, jalan. Itu saja.**
+
+IDE native yang ringan untuk macOS, Windows, dan Linux — C++17 + wxWidgets + Scintilla.
+Tanpa Electron, tanpa JVM, tanpa LSP, tanpa proses latar.
+
+## Build & jalankan
+
+Butuh CMake ≥ 3.20, Ninja, dan compiler C++17 (Xcode CLT / MSVC 2022 / GCC 11+).
+Linux juga butuh `libgtk-3-dev libsecret-1-dev libcurl4-openssl-dev`.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Build pertama mengunduh & membangun wxWidgets 3.4 secara statis (±10 menit, sekali saja)
+dengan modul tak terpakai dimatikan dan patch cat-native untuk Scintilla
+(`cmake/PatchWx.cmake`). Hasilnya satu binary tanpa dependency (±8 MB di macOS).
+`-DTURBO_FETCH_WX=OFF` memakai wxWidgets sistem: build lebih cepat, tapi RAM lebih besar.
+
+| OS | Jalankan |
+|---|---|
+| macOS | `open build/turboIDE.app` |
+| Windows | `build\turboIDE.exe` |
+| Linux | `./build/turboIDE` |
+
+### Installer Windows
+
+Butuh [Inno Setup 6.3+](https://jrsoftware.org/isinfo.php) (`choco install innosetup`), lalu:
+
+```bat
+cmake --build build --target installer
+```
+
+Hasilnya `build\dist\turboIDE-<versi>-windows-x64-setup.exe`: bisa dipasang per-user tanpa admin
+(atau untuk semua user), membuat shortcut Start Menu (ikon desktop opsional), opsi menambahkan turboIDE
+ke menu *Open with* untuk file kode (tanpa mengambil alih aplikasi default), dan uninstaller.
+CI membuat installer ini otomatis; saat push tag `v*`, file `.exe`-nya dilampirkan langsung ke
+GitHub Release (artifact Actions biasa selalu dibungkus zip oleh GitHub).
+
+Uji unit: `cmake -S . -B build -DTURBO_TESTS=ON && cmake --build build && ctest --test-dir build`.
+
+## Fitur
+
+- **Editor**: satu kontrol Scintilla untuk semua tab (tab = dokumen), auto-indent & re-indent per bahasa,
+  deteksi gaya indent file, indent guide, pencocokan kurung, folding, komentar (Ctrl+/), cari & ganti,
+  go to line, UTF-8/UTF-16/Latin-1 + LF/CRLF, buka ulang sesi terakhir (tab dibaca dari disk saat diklik).
+- **Tema**: Dark (Catppuccin Mocha) dan White (aksen Latte di atas putih), ganti instan (Ctrl+Alt+T).
+- **Compile & run** memakai toolchain yang sudah terpasang; output streaming + input stdin; klik baris error
+  untuk lompat ke file:baris.
+- **AI Agent Box** (Ctrl+Shift+A) untuk Claude, Gemini, OpenAI.
+
+### Bahasa
+
+| Bahasa | Indent | F9 Compile/Cek | F10 Run |
+|---|---|---|---|
+| Java | 4 | lihat di bawah | lihat di bawah |
+| Python | 4 | `python -m py_compile` | `python -u` |
+| PHP | 4 | `php -l` | `php file` · Shift+F10: `php -S localhost:8000` + browser |
+| JavaScript | 2 | `node --check` | `node file` |
+| HTML | 2 | — | buka di browser default |
+| Rust | 4 | `cargo build` / `rustc --edition 2024` | `cargo run` / binary |
+| MySQL | 4 | — | `mysql --table` (stdin), Ctrl+Enter = seleksi |
+| PostgreSQL | 4 | — | `psql -v ON_ERROR_STOP=1 -f -`, Ctrl+Enter = seleksi |
+| YAML | 2 | cek indentasi (tab dilarang) | sama |
+| JSON | 2 | validasi (yyjson), posisi error diklik | sama |
+
+**Java — 4 jenis build** (menu *Run › Java Build Tool*, disimpan per proyek):
+
+| Mode | Deteksi | F9 | F10 / F11 |
+|---|---|---|---|
+| Auto | penanda terdekat di atas file: Gradle → Maven → Ant → javac | | |
+| Gradle | `build.gradle(.kts)` / `settings.gradle(.kts)`, pakai `gradlew` bila ada | `gradle classes` | `gradle -q run` (butuh plugin `application`) |
+| Maven | `pom.xml`, pakai `mvnw` bila ada | `mvn -B compile` | `mvn -q compile exec:java -Dexec.mainClass=<class file aktif>` |
+| Ant | `build.xml` | target `compile`/`build`/default | target `run` |
+| javac | file tunggal | `javac -d <cache> -sourcepath <root package>` | `java -cp <cache> <pkg.Class>` |
+
+`.sql` ditebak dialeknya dari isi (backtick/`AUTO_INCREMENT` → MySQL; `$$`/`SERIAL`/`::` → PostgreSQL),
+bisa diganti lewat status bar. Koneksi database diatur di *Run › Koneksi Database* (password di keychain OS).
+
+### AI Agent Box
+
+Dua mode per provider (tombol **Login…**):
+
+- **API key** — streaming SSE langsung dari turboIDE lewat stack HTTP milik OS; key disimpan di keychain OS
+  (atau dibaca dari `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`). Daftar model diambil dari API.
+- **Akun langganan via CLI resmi** — `claude` (Claude Code), `codex` (OpenAI Codex CLI), `gemini` (Gemini CLI)
+  dijalankan headless di folder proyek. Login dikerjakan CLI-nya sendiri; turboIDE tidak menyentuh token.
+  Saklar *Agent boleh edit file* → `--permission-mode acceptEdits` / `--sandbox workspace-write` /
+  `--approval-mode auto_edit`. Setelah agent selesai, file yang berubah dimuat ulang.
+
+Lampirkan file aktif / seleksi dengan tombol `+ File` / `+ Seleksi`; klik kanan blok kode di jawaban untuk
+menyisipkannya ke editor.
+
+## Shortcut
+
+| Aksi | Windows / Linux | macOS |
+|---|---|---|
+| Compile · Run · Compile & Run | F9 · F10 · F11 | ⌘B · ⌘R · ⇧⌘R (F9/F10/F11 juga) |
+| Stop | Ctrl+F2 | ⌘. |
+| Jalankan seleksi SQL | Ctrl+Enter | ⌘Enter |
+| Toggle komentar · Re-indent | Ctrl+/ · Ctrl+Shift+I | ⌘/ · ⇧⌘I |
+| Cari · Ganti · Go to line | Ctrl+F · Ctrl+H · Ctrl+L | ⌘F · ⌥⌘F · ⌘L |
+| Panel Project · Output · AI | Ctrl+Shift+E · Ctrl+J · Ctrl+Shift+A | ⇧⌘E · ⌘J · ⇧⌘A |
+| Tema Dark/White | Ctrl+Alt+T | ⌥⌘T |
+
+## Memori
+
+RAM turboIDE tampil di status bar. Uji otomatis:
+
+```sh
+turboIDE --selftest-memory=50 file.py   # exit 1 bila median RAM > 50 MB
+```
+
+Terukur di macOS 26 (Apple Silicon, Retina, jendela 1240×800, 1–3 file, folder proyek terbuka):
+**±42 MB**. Yang membuatnya ringan:
+
+- patch wxSTC: cat native, bukan bitmap buffer seukuran jendela (−50 MB di macOS);
+- kursor solid tanpa timer kedip di macOS (default; `editor/caret_blink=1` di `turboide.ini` untuk kedip);
+- semua view digambar ke satu layer dengan backing store sRGB 8-bit, bukan RGBA16F (−17 MB);
+- tombol & bar digambar sendiri (tanpa layer native tambahan), Scintilla tanpa pixmap per-baris;
+- AI box dihancurkan saat ditutup; output dibatasi 5.000 baris; file > 20 MB tanpa highlight.
+
+Sebagian besar sisanya adalah buffer jendela milik OS (±15 MB untuk jendela 1240×800 di Retina),
+jadi angkanya naik-turun mengikuti ukuran jendela.
+
+## Flag uji (untuk CI)
+
+| Flag | Fungsi |
+|---|---|
+| `--selftest-memory=MB` | ukur RAM (median 3 sampel) lalu keluar |
+| `--selftest-build=compile\|run\|compilerun [--stdin=teks]` | jalankan build file aktif, cetak Output, keluar |
+| `--selftest-ai=prompt` | kirim prompt dari AI box, cetak chat, keluar |
+| `--screenshot=file.png` | render jendela ke PNG |
+| `--show-ai` | buka AI box saat start |
+
+`TURBOIDE_CONFIG_DIR=<dir>` memakai folder konfigurasi terpisah.
+
+## Sengaja tidak ada
+
+LSP/autocomplete, indexing proyek, debugger, Git, terminal emulator, plugin, minimap, preview WebView,
+find-in-files, refactoring, telemetry, auto-update. Ini menjaga anggaran memori, bukan sekadar memangkas fitur.
+
+## Lisensi pihak ketiga
+
+wxWidgets (wxWindows Library Licence), Scintilla/Lexilla (lisensi Scintilla), yyjson (MIT).

@@ -1,0 +1,139 @@
+#pragma once
+#include "ai/AiPanel.h"
+#include "build/BuildPlan.h"
+#include "build/ProjectSettings.h"
+#include "editor/Document.h"
+
+#include <wx/aui/framemanager.h>
+#include <wx/fdrepdlg.h>
+#include <wx/filehistory.h>
+#include <wx/frame.h>
+#include <wx/timer.h>
+
+#include <memory>
+#include <vector>
+
+class ApiBackend;
+class CliBackend;
+class EditorView;
+class FlatToolBar;
+class OutputPanel;
+class ProjectTree;
+class Runner;
+class StatusBar;
+class TabBar;
+class WelcomePanel;
+
+class MainFrame : public wxFrame, public AiHost {
+public:
+    explicit MainFrame(const wxArrayString& files);
+    ~MainFrame() override;
+
+    void OpenFiles(const wxArrayString& files);
+    bool OpenFile(const wxString& path, int line = -1, int col = 0);
+    void OpenFolder(const wxString& dir);
+    void StartMemorySelfTest(long limitMb);
+    void StartScreenshot(const wxString& pngPath);  // uji visual: render jendela ke PNG lalu keluar
+    // Uji alur build tanpa klik: jalankan aksi pada file aktif, cetak Output, lalu keluar.
+    void StartBuildSelfTest(const wxString& action, const wxString& stdinText);
+    void ShowAiOnStart() { ToggleAi(); }
+    void StartAiSelfTest(const wxString& prompt);
+
+    // AiHost
+    wxString AiActiveFileName() override;
+    std::string AiActiveFileText(size_t maxBytes, wxString* lang) override;
+    std::string AiSelection() override;
+    wxString AiWorkDir() override;
+    void AiInsertCode(const wxString& code, bool replaceSelection) override;
+    void AiAgentFinished() override;
+    ApiBackend* AiApi() override;
+    CliBackend* AiCli() override;
+
+private:
+    // UI
+    void BuildMenus();
+    void BuildToolbar();
+    void BuildLayout();
+    void BindEvents();
+    void ApplyTheme();
+    void SetDarkTheme(bool dark);
+    void ShowEditorOrWelcome();
+    void ShowPane(wxWindow* w, bool show);
+    void TogglePane(wxWindow* w);
+    void ToggleAi();
+    void DestroyAiPanel();
+    void SyncMenuChecks();
+
+    // Dokumen
+    Document* Active() const;
+    int IndexOf(const Document* d) const;
+    Document* NewDocument();
+    void Activate(int idx);
+    bool CloseDoc(int idx);
+    bool Save(Document* d, bool saveAs);
+    bool SaveAll();
+    bool ConfirmSave(Document* d);
+    void UpdateTab(Document* d);
+    void UpdateTitle();
+    void UpdateStatus();
+    void UpdateRam();
+    void CheckExternalChanges();
+    void OnStatusClick(int field, const wxPoint& screenPos);
+    void OnEditCommand(wxCommandEvent& e);
+    std::string DocHead(Document* d);
+
+    // Sesi
+    void SaveSession();
+    void RestoreSession();
+
+    // Build & run (MainFrameBuild.cpp)
+    void DoBuild(BuildAction action);
+    void RunInternalCheck(const BuildPlan& plan, Document* d, const std::string& text);
+    void OnBuildFinished(bool ok);
+    void JumpTo(const ErrorLoc& loc);
+    void SetJavaTool(JavaTool tool);
+
+    // Find / replace
+    void ShowFind(bool replace);
+    bool FindText(const wxString& what, int flags, bool quiet = false);
+    void OnFindEvent(wxFindDialogEvent& e);
+
+    void OnClose(wxCloseEvent& e);
+
+    wxAuiManager m_aui;
+    wxPanel* m_root = nullptr;
+    FlatToolBar* m_toolbar = nullptr;
+    StatusBar* m_status = nullptr;
+    wxPanel* m_editorPane = nullptr;
+    TabBar* m_tabs = nullptr;
+    EditorView* m_editor = nullptr;
+    WelcomePanel* m_welcome = nullptr;
+    ProjectTree* m_tree = nullptr;
+    OutputPanel* m_output = nullptr;
+    AiPanel* m_ai = nullptr;
+
+    std::vector<std::unique_ptr<Document>> m_docs;
+    int m_active = -1;
+    int m_untitled = 0;
+    wxString m_projectDir;
+    ProjectSettings m_ps;
+
+    std::unique_ptr<Runner> m_runner;
+    std::unique_ptr<ApiBackend> m_api;
+    std::unique_ptr<CliBackend> m_cli;
+
+    wxFileHistory m_history;
+    wxMenu* m_recentMenu = nullptr;
+    wxFindReplaceData m_findData;
+    wxFindReplaceDialog* m_findDlg = nullptr;
+    wxTimer m_ramTimer, m_selfTestTimer;
+    long m_selfTestLimit = 0;
+    wxString m_shotPath;
+    std::vector<double> m_selfSamples;
+    wxString m_selfBuild, m_selfStdin;
+    bool m_lastPlanFailed = false;
+    wxTimer m_selfBuildTimer;
+    void FinishBuildSelfTest(bool ok);
+    bool m_checkingFiles = false;
+    bool m_closing = false;
+};

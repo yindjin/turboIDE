@@ -1,0 +1,54 @@
+; Installer Windows turboIDE (Inno Setup 6.3+).
+; Template ini diisi CMake → <build>/turboide.iss, lalu:
+;   cmake --build build --target installer
+; Hasil: <build>/dist/turboIDE-<versi>-windows-x64-setup.exe
+
+#define AppName "turboIDE"
+#define AppVersion "@PROJECT_VERSION@"
+#define AppExe "turboIDE.exe"
+
+[Setup]
+AppId={{8F5C2B1E-6A4D-4C7B-9E21-3D7A0F1B2C93}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher={#AppName}
+VersionInfoVersion={#AppVersion}
+; Default per-user (tanpa admin); dialog awal menawarkan "untuk semua user".
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+OutputDir=@TURBO_DIST_DIR@
+OutputBaseFilename={#AppName}-{#AppVersion}-windows-x64-setup
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayName={#AppName}
+CloseApplications=yes
+ChangesAssociations=yes
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "openwith"; Description: "Tampilkan turboIDE di menu ""Open with"" untuk file kode"; GroupDescription: "Integrasi:"
+
+[Files]
+Source: "$<SHELL_PATH:$<TARGET_FILE:turboIDE>>"; DestDir: "{app}"; Flags: ignoreversion
+Source: "@TURBO_NOTICES@"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+
+[Registry]
+; "Open with" saja — tidak mengambil alih aplikasi default untuk ekstensi apa pun.
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#AppName}"; Flags: uninsdeletekey; Tasks: openwith
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: openwith
+@TURBO_ISS_ASSOC@
+[Run]
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
