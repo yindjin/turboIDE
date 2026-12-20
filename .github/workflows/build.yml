@@ -2,11 +2,21 @@ name: build
 
 on:
   push:
+    branches: [master, main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write  # lampirkan installer ke GitHub Release saat push tag v*
+  contents: write  # job publish: commit release/ & GitHub Release
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   build:
@@ -16,9 +26,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Batas RAM (MB) untuk uji --selftest-memory. macOS terukur ±42 MB
-          # (jendela 1240×800 di Retina); Windows/Linux belum terukur —
-          # perketat setelah angka pertama dari CI keluar.
+          # Batas RAM (MB) untuk --selftest-memory. macOS terukur ±43 MB (Retina,
+          # jendela 1240×800); Windows/Linux longgar dulu, perketat setelah ada angka.
           - { name: Windows x64, os: windows-latest, ram: 40, exe: build/turboIDE.exe }
           - { name: macOS universal, os: macos-latest, ram: 50, exe: build/turboIDE.app/Contents/MacOS/turboIDE }
           - { name: Linux x64 (GTK3), os: ubuntu-24.04, ram: 60, exe: build/turboIDE }
@@ -29,7 +38,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev libcurl4-openssl-dev xvfb
+          sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev libcurl4-openssl-dev xvfb dpkg-dev file
 
       - name: Dependencies (macOS)
         if: runner.os == 'macOS'
@@ -43,24 +52,39 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install innosetup --no-progress -y
 
-      - name: Cache wxWidgets (statis + patch)
-        uses: actions/cache@v4
+      # Seluruh folder build di-cache (termasuk wxWidgets statis) dan disimpan
+      # juga saat gagal, jadi perbaikan berikutnya tidak membangun ulang wx.
+      - name: Restore build cache
+        id: cache
+        uses: actions/cache/restore@v4
         with:
-          path: build/_deps
-          key: wx-3.4.0-${{ runner.os }}-${{ hashFiles('cmake/PatchWx.cmake', 'CMakeLists.txt') }}
+          path: build
+          key: build-${{ matrix.os }}-${{ hashFiles('cmake/*.cmake') }}-${{ github.sha }}
+          restore-keys: build-${{ matrix.os }}-${{ hashFiles('cmake/*.cmake') }}-
 
       - name: Configure
-        shell: bash
         run: |
-          extra=""
-          if [ "$RUNNER_OS" = "macOS" ]; then extra='-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'; fi
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTURBO_TESTS=ON ${extra:+"$extra"}
+          set -o pipefail
+          extra=()
+          if [ "$RUNNER_OS" = "macOS" ]; then extra=(-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"); fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTURBO_TESTS=ON "${extra[@]}" 2>&1 | tee configure.log
 
       - name: Build
-        run: cmake --build build --parallel
+        run: |
+          set -o pipefail
+          cmake --build build --parallel -- -k 0 2>&1 | tee build.log
+
+      - name: Save build cache
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build
+          key: build-${{ matrix.os }}-${{ hashFiles('cmake/*.cmake') }}-${{ github.sha }}
 
       - name: Unit tests
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          set -o pipefail
+          ctest --test-dir build --output-on-failure 2>&1 | tee test.log
 
       - name: RAM gate (macOS)
         if: runner.os == 'macOS'
@@ -78,25 +102,56 @@ jobs:
           if ($p.ExitCode -ne 0) { Write-Error "RAM melewati batas"; exit 1 }
 
       - name: Package
-        shell: bash
-        run: |
-          mkdir -p dist
-          case "$RUNNER_OS" in
-            macOS)   ditto -c -k --keepParent build/turboIDE.app dist/turboIDE-macos-universal.zip ;;
-            Windows) cmake --build build --target installer && cp build/dist/*-setup.exe dist/ ;;
-            Linux)   tar -czf dist/turboIDE-linux-x86_64.tar.gz -C build turboIDE -C ../resources/linux turboide.desktop ;;
-          esac
-          ls -la dist
+        run: bash .github/scripts/package.sh
 
-      # Catatan: GitHub selalu membungkus artifact Actions dalam .zip saat diunduh.
-      # Installer .exe mentah tersedia di GitHub Release (push tag v*).
+      - name: Report errors
+        if: failure()
+        run: bash .github/scripts/annotate.sh configure.log build.log test.log
+
+      # GitHub selalu membungkus artifact Actions dalam .zip saat diunduh;
+      # file mentahnya masuk ke folder release/ (job publish) & GitHub Release (tag).
       - uses: actions/upload-artifact@v4
         with:
           name: turboIDE-${{ runner.os }}
           path: dist/*
 
-      - name: Release (tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksum
+        run: cd dist && sha256sum turboIDE-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      # Sekali per versi: bila release/ belum berisi versi ini, isi ulang lalu commit.
+      - name: Commit folder release/
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: |
+          ver=$(ls dist | sed -n 's/^turboIDE-\([0-9][0-9.]*\)-.*/\1/p' | head -1)
+          complete=yes
+          for f in windows-x64-setup.exe macos-universal.dmg linux-amd64.deb linux-x86_64.tar.gz; do
+            [ -f "release/turboIDE-$ver-$f" ] || complete=no
+          done
+          if [ "$complete" = yes ]; then echo "release/ sudah lengkap untuk v$ver — dilewati"; exit 0; fi
+          rm -rf release && mkdir release && cp dist/* release/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release
+          git commit -m "release: turboIDE v$ver (Windows, macOS, Linux)"
+          git pull --rebase origin "${{ github.event.repository.default_branch }}"
+          git push origin "HEAD:${{ github.event.repository.default_branch }}"
+
+      - name: GitHub Release (tag v*)
+        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*

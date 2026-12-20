@@ -16,6 +16,7 @@
 #include <wx/utils.h>
 
 #include <memory>
+#include <vector>
 
 namespace {
 

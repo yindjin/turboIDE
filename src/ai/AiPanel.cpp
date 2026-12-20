@@ -18,6 +18,8 @@
 #include <wx/tglbtn.h>
 #include <wx/tokenzr.h>
 #include <algorithm>
+#include <string>
+#include <vector>
 
 namespace {
 

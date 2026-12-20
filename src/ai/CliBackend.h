@@ -5,6 +5,7 @@
 #include <wx/timer.h>
 
 #include <yyjson/yyjson.h>
+#include <string>
 
 class wxProcess;
 

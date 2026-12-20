@@ -18,6 +18,8 @@
 #include <wx/filename.h>
 #include <wx/utils.h>
 #include <algorithm>
+#include <memory>
+#include <string>
 
 void MainFrame::DoBuild(BuildAction action) {
     if (m_runner->Running()) {

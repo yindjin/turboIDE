@@ -15,6 +15,7 @@
 #include <wx/file.h>
 #include <wx/filename.h>
 #include <wx/init.h>
+#include <wx/stdpaths.h>
 #include <wx/stc/stc.h>
 #include <wx/utils.h>
 
@@ -31,6 +32,15 @@ static int g_fail = 0, g_pass = 0;
     } while (0)
 
 static wxString g_tmp;
+static wxString g_fakeTool;  // executable yang pasti ada di semua OS (test ini sendiri)
+
+// Path dalam bentuk yang sama dengan hasil ErrorParser (native, absolut).
+static wxString Norm(const wxString& posix) {
+    wxFileName fn(posix);
+    fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+    return fn.GetFullPath();
+}
+static const wxString kSep(wxFileName::GetPathSeparator());
 
 static wxString Make(const wxString& rel, const std::string& content) {
     wxFileName fn(g_tmp + "/" + rel);
@@ -50,22 +60,22 @@ static bool Has(const wxArrayString& a, const wxString& s) { return a.Index(s) !
 
 static void TestErrorParser() {
     ErrorLoc l = Parse("/p/src/app/Hello.java:7: error: ';' expected");
-    CHECK(l.file == "/p/src/app/Hello.java" && l.line == 7 && !l.warning);
+    CHECK(l.file == Norm("/p/src/app/Hello.java") && l.line == 7 && !l.warning);
     l = Parse("    [javac] /p/A.java:3: warning: [deprecation] x");
-    CHECK(l.file == "/p/A.java" && l.line == 3 && l.warning);
+    CHECK(l.file == Norm("/p/A.java") && l.line == 3 && l.warning);
     l = Parse("[ERROR] /p/src/main/java/A.java:[12,5] cannot find symbol");
-    CHECK(l.file == "/p/src/main/java/A.java" && l.line == 12 && l.col == 5);
+    CHECK(l.file == Norm("/p/src/main/java/A.java") && l.line == 12 && l.col == 5);
     l = Parse("  File \"/p/hello.py\", line 4, in <module>");
-    CHECK(l.file == "/p/hello.py" && l.line == 4);
+    CHECK(l.file == Norm("/p/hello.py") && l.line == 4);
     CHECK(Parse("  File \"<frozen runpy>\", line 88, in _run_code").line == -1);
     l = Parse("PHP Parse error:  syntax error, unexpected end of file in /p/index.php on line 9");
-    CHECK(l.file == "/p/index.php" && l.line == 9 && !l.warning);
+    CHECK(l.file == Norm("/p/index.php") && l.line == 9 && !l.warning);
     ErrorContext cwd;
     cwd.cwd = "/p";
     l = Parse("  --> src/main.rs:3:5", cwd);
-    CHECK(l.file == "/p/src/main.rs" && l.line == 3 && l.col == 5);
+    CHECK(l.file == Norm("/p/src/main.rs") && l.line == 3 && l.col == 5);
     l = Parse("    at Object.<anonymous> (/p/app.js:5:9)");
-    CHECK(l.file == "/p/app.js" && l.line == 5 && l.col == 9);
+    CHECK(l.file == Norm("/p/app.js") && l.line == 5 && l.col == 9);
     ErrorContext sql;
     sql.stdinFile = "/p/q.sql";
     sql.lineOffset = 10;
@@ -132,7 +142,7 @@ static BuildPlan Plan(BuildAction a, const wxString& path, LangId lang, const Pr
 
 static void TestJavaPlans() {
     // Alat palsu supaya uji tidak bergantung pada Maven/Gradle/Ant terpasang.
-    for (const char* k : {"mvn", "gradle", "ant", "javac", "java"}) toolchains::SetOverride(k, "/bin/echo");
+    for (const char* k : {"mvn", "gradle", "ant", "javac", "java"}) toolchains::SetOverride(k, g_fakeTool);
     ProjectSettings ps;
     const std::string mainSrc = "package app;\n\npublic class Main { public static void main(String[] a) {} }\n";
 
@@ -150,8 +160,12 @@ static void TestJavaPlans() {
     Make("grproj/gradlew", "#!/bin/sh\n");  // wrapper tanpa bit executable → dijalankan lewat /bin/sh
     p = Plan(BuildAction::Run, grFile, LangId::Java, ps, mainSrc);
     CHECK(p.error.empty() && p.label == "Java · Gradle" && p.steps.size() == 1);
+#ifndef __WXMSW__
     CHECK(p.steps.size() == 1 && p.steps[0].argv[0] == "/bin/sh" && p.steps[0].argv[1].EndsWith("gradlew") &&
           Has(p.steps[0].argv, "run"));
+#else
+    CHECK(p.steps.size() == 1 && Has(p.steps[0].argv, "run"));  // gradlew.bat tidak ada → gradle dari Settings
+#endif
     p = Plan(BuildAction::Compile, grFile, LangId::Java, ps, mainSrc);
     CHECK(p.steps.size() == 1 && Has(p.steps[0].argv, "classes"));
 
@@ -170,7 +184,7 @@ static void TestJavaPlans() {
     wxString loose = Make("loose/src/app/Hello.java", "package app;\npublic class Hello {}\n");
     p = Plan(BuildAction::CompileRun, loose, LangId::Java, ps, "package app;\npublic class Hello {}\n");
     CHECK(p.error.empty() && p.label == "Java · javac" && p.steps.size() == 2);
-    CHECK(p.steps.size() == 2 && Has(p.steps[0].argv, "-sourcepath") && p.steps[0].argv[p.steps[0].argv.size() - 2].EndsWith("loose/src"));
+    CHECK(p.steps.size() == 2 && Has(p.steps[0].argv, "-sourcepath") && p.steps[0].argv[p.steps[0].argv.size() - 2].EndsWith("loose" + kSep + "src"));
     CHECK(p.steps.size() == 2 && p.steps[1].argv.Last() == "app.Hello");
 
     ProjectSettings forced;
@@ -184,10 +198,10 @@ static void TestJavaPlans() {
 
 static void TestOtherPlans() {
     ProjectSettings ps;
-    toolchains::SetOverride("python", "/bin/echo");
-    toolchains::SetOverride("node", "/bin/echo");
-    toolchains::SetOverride("php", "/bin/echo");
-    toolchains::SetOverride("rustc", "/bin/echo");
+    toolchains::SetOverride("python", g_fakeTool);
+    toolchains::SetOverride("node", g_fakeTool);
+    toolchains::SetOverride("php", g_fakeTool);
+    toolchains::SetOverride("rustc", g_fakeTool);
     wxString py = Make("py/hello.py", "print(1)\n");
     BuildPlan p = Plan(BuildAction::Run, py, LangId::Python, ps);
     CHECK(p.steps.size() == 1 && Has(p.steps[0].argv, "-u") && p.steps[0].argv.Last() == py);
@@ -244,6 +258,7 @@ int main(int argc, char** argv) {
     wxRemoveFile(g_tmp);
     wxFileName::Mkdir(g_tmp, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
     wxSetEnv("TURBOIDE_CONFIG_DIR", g_tmp + "/config");
+    g_fakeTool = wxStandardPaths::Get().GetExecutablePath();
     config::Init();
     TestErrorParser();
     TestLanguages();

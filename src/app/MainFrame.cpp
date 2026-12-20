@@ -35,6 +35,8 @@
 #include <wx/textdlg.h>
 
 #include <algorithm>
+#include <string>
+#include <utility>
 
 void SetAppExitCode(int code);  // App.cpp
 

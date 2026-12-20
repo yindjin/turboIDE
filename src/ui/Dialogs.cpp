@@ -18,6 +18,7 @@
 #include <wx/textctrl.h>
 
 #include <vector>
+#include <utility>
 
 SettingsResult ShowSettingsDialog(wxWindow* parent) {
     SettingsResult res;

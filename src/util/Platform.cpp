@@ -11,7 +11,7 @@
 #include <wx/utils.h>
 
 #ifdef __WXMSW__
-#include <windows.h>
+#include <wx/msw/wrapwin.h>  // windows.h tanpa makro yang bentrok dengan wx
 #include <shellapi.h>
 #endif
 

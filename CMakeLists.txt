@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
-project(turboIDE VERSION 0.1.0 LANGUAGES C CXX)
+# macOS 11+ (harus diset sebelum project()); berlaku juga untuk wxWidgets.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS")
+project(turboIDE VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +10,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 if(APPLE)
   enable_language(OBJCXX)
+endif()
+if(MSVC)
+  # Runtime statis (/MT) untuk turboIDE DAN wxWidgets: satu .exe tanpa DLL VC++.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -91,7 +97,7 @@ if(APPLE)
   list(APPEND TURBO_SOURCES src/util/Platform_mac.mm)
 endif()
 if(WIN32)
-  list(APPEND TURBO_SOURCES resources/windows/turboide.rc)
+  list(APPEND TURBO_SOURCES resources/windows/turboide.rc resources/windows/turboide.manifest)
 endif()
 
 add_executable(turboIDE WIN32 MACOSX_BUNDLE ${TURBO_SOURCES})
@@ -134,9 +140,26 @@ if(NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
   endif()
 endif()
 
+# Versi untuk skrip packaging (CI).
+file(WRITE "${CMAKE_BINARY_DIR}/VERSION" "${PROJECT_VERSION}")
+
 if(UNIX AND NOT APPLE)
   install(TARGETS turboIDE RUNTIME DESTINATION bin)
   install(FILES resources/linux/turboide.desktop DESTINATION share/applications)
+  install(FILES resources/THIRD_PARTY_NOTICES.txt DESTINATION share/doc/turboide)
+  # Paket Linux: cd build && cpack → .deb + .tar.gz
+  set(CPACK_GENERATOR "DEB;TGZ")
+  set(CPACK_PACKAGE_NAME "turboide")
+  set(CPACK_PACKAGE_VENDOR "turboIDE")
+  set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "IDE native yang ringan: tulis, compile, jalan")
+  set(CPACK_PACKAGE_FILE_NAME "turboIDE-${PROJECT_VERSION}-linux-x86_64")
+  set(CPACK_DEBIAN_FILE_NAME "turboIDE-${PROJECT_VERSION}-linux-amd64.deb")
+  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "turboIDE")
+  set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
+  set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+  set(CPACK_STRIP_FILES ON)
+  include(CPack)
 endif()
 
 # ---------------------------------------------------------------------------

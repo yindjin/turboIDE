@@ -4,6 +4,9 @@
 
 #include <wx/event.h>
 #include <wx/webrequest.h>
+#include <functional>
+#include <string>
+#include <vector>
 
 // Mode API key: HTTPS + streaming SSE langsung dari proses turboIDE, memakai
 // stack HTTP milik OS lewat wxWebRequest (WinHTTP / NSURLSession / libcurl).

@@ -78,7 +78,7 @@ bool ReadTextFile(const wxString& path, LoadedFile* out, wxString* err) {
     wxFileOffset len = f.Length();
     std::string raw;
     raw.resize(static_cast<size_t>(len > 0 ? len : 0));
-    if (len > 0 && f.Read(&raw[0], raw.size()) != static_cast<ssize_t>(raw.size())) {
+    if (len > 0 && static_cast<size_t>(f.Read(&raw[0], raw.size())) != raw.size()) {
         if (err) *err = "gagal membaca file";
         return false;
     }

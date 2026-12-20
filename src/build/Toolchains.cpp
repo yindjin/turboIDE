@@ -1,0 +1,103 @@
+#include "build/Toolchains.h"
+
+#include "util/Config.h"
+#include "util/ShellEnv.h"
+
+#include <wx/filename.h>
+
+#include <map>
+
+namespace {
+
+std::map<wxString, wxString> g_cache;
+
+std::vector<wxString> Candidates(const wxString& key) {
+#ifdef __WXMSW__
+    if (key == "python") return {"py", "python", "python3"};
+#else
+    if (key == "python") return {"python3", "python"};
+#endif
+    if (key == "mysql") return {"mysql", "mariadb"};
+    return {key};
+}
+
+}  // namespace
+
+namespace toolchains {
+
+const std::vector<Tool>& Known() {
+    static const std::vector<Tool> tools = {
+        {"javac", "javac (Java compiler)", "JDK 17+ (mis. Temurin)"},
+        {"java", "java (Java runtime)", "JDK 17+ (mis. Temurin)"},
+        {"mvn", "Maven (mvn)", "Apache Maven, atau sertakan mvnw di proyek"},
+        {"gradle", "Gradle", "Gradle, atau sertakan gradlew di proyek"},
+        {"ant", "Apache Ant", "Apache Ant"},
+        {"python", "Python 3", "Python 3"},
+        {"php", "PHP", "PHP 8+"},
+        {"node", "Node.js", "Node.js"},
+        {"cargo", "Cargo (Rust)", "Rust via rustup"},
+        {"rustc", "rustc (Rust)", "Rust via rustup"},
+        {"mysql", "MySQL client", "MySQL/MariaDB client"},
+        {"psql", "PostgreSQL client (psql)", "PostgreSQL client"},
+        {"claude", "Claude Code CLI", "npm install -g @anthropic-ai/claude-code"},
+        {"codex", "OpenAI Codex CLI", "npm install -g @openai/codex"},
+        {"gemini", "Gemini CLI", "npm install -g @google/gemini-cli"},
+    };
+    return tools;
+}
+
+wxString InstallHint(const wxString& key) {
+    for (const Tool& t : Known())
+        if (key == t.key) return t.installHint;
+    return key;
+}
+
+wxString Override(const wxString& key) { return config::Str("tools/" + key); }
+
+void SetOverride(const wxString& key, const wxString& path) {
+    config::Set("tools/" + key, path);
+    Invalidate();
+}
+
+void Invalidate() { g_cache.clear(); }
+
+wxString FindExecutable(const wxString& name) {
+    if (wxFileName(name).IsAbsolute()) return wxFileName::IsFileExecutable(name) ? name : wxString();
+#ifdef __WXMSW__
+    const wxString exts[] = {".exe", ".cmd", ".bat", ""};
+#else
+    const wxString exts[] = {""};
+#endif
+    for (const wxString& dir : shellenv::PathDirs())
+        for (const wxString& ext : exts) {
+            wxString p = dir + wxFileName::GetPathSeparator() + name + ext;
+            if (wxFileName::FileExists(p) && wxFileName::IsFileExecutable(p)) return p;
+        }
+    return {};
+}
+
+wxString Find(const wxString& key) {
+    auto it = g_cache.find(key);
+    if (it != g_cache.end()) return it->second;
+    wxString found;
+    wxString ov = Override(key);
+    if (!ov.empty() && wxFileName::FileExists(ov)) found = ov;
+    if (found.empty() && (key == "java" || key == "javac")) {
+        wxString home;
+        if (wxGetEnv("JAVA_HOME", &home) && !home.empty()) {
+            wxString p = home + wxFileName::GetPathSeparator() + "bin" + wxFileName::GetPathSeparator() + key;
+#ifdef __WXMSW__
+            p += ".exe";
+#endif
+            if (wxFileName::FileExists(p)) found = p;
+        }
+    }
+    for (const wxString& name : Candidates(key)) {
+        if (!found.empty()) break;
+        found = FindExecutable(name);
+    }
+    if (!found.empty()) g_cache[key] = found;  // hanya hasil positif yang di-cache
+    return found;
+}
+
+}  // namespace toolchains

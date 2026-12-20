@@ -2,6 +2,9 @@
 #include "ai/AiTypes.h"
 
 #include <wx/panel.h>
+#include <functional>
+#include <string>
+#include <vector>
 
 class ApiBackend;
 class CliBackend;

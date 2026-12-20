@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <map>
+#include <cctype>
+#include <string>
+#include <vector>
 
 namespace {
 

@@ -2,6 +2,7 @@
 #include <wx/string.h>
 
 #include <vector>
+#include <utility>
 
 // Semua aturan per bahasa ada di satu tabel data (Languages.cpp): lexer,
 // keyword, indent default, token komentar. Menambah/menghapus bahasa = ubah tabel.
