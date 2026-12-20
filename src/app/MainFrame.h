@@ -39,6 +39,7 @@ public:
     void StartBuildSelfTest(const wxString& action, const wxString& stdinText);
     void ShowAiOnStart() { ToggleAi(); }
     void StartAiSelfTest(const wxString& prompt);
+    void StartEditorSelfTest();  // --selftest-editor: uji komponen editor asli, lalu keluar
 
     // AiHost
     wxString AiActiveFileName() override;

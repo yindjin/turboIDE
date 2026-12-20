@@ -20,3 +20,4 @@ bool IsValidUtf8(const char* p, size_t n);
 wxDateTime FileMTime(const wxString& path);
 long long FileSize(const wxString& path);
 int DetectEol(const char* p, size_t n);
+wxString RealPath(const wxString& path);  // ikuti symlink (Unix); path apa adanya bila gagal

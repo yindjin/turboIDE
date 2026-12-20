@@ -55,9 +55,14 @@ std::string Transcript(const std::vector<AiMessage>& h, size_t maxChars) {
 wxString CliBackend::LoginCommand(AiProvider p) {
     wxString exe = toolchains::Find(ProviderCli(p));
     if (exe.empty()) exe = ProviderCli(p);
-    wxString q = "\"" + exe + "\"";
-    if (p == AiProvider::OpenAI) return q + " login";
-    return q;  // claude & gemini: login ditawarkan saat dijalankan pertama kali (Claude: ketik /login)
+    const wxString q = "\"" + exe + "\"";
+    switch (p) {
+        case AiProvider::Claude:  // langsung ke login claude.ai di browser (tanpa mengetik /login)
+            return HelpText(exe).Contains("auth") ? q + " auth login" : q;
+        case AiProvider::OpenAI: return q + " login";  // Sign in with ChatGPT
+        case AiProvider::Gemini: return q;             // pilih "Login with Google" saat diminta
+    }
+    return q;
 }
 
 CliBackend::CliBackend() {
@@ -137,11 +142,11 @@ bool CliBackend::Start(const AiRequest& r, AiCallbacks cb, wxString* err) {
     m_err.clear();
     m_streamed = m_gotText = m_needBreak = m_failed = false;
     m_endsNewline = true;
-    if (wxOutputStream* os = proc->GetOutputStream()) {
-        prompt.push_back('\n');
-        os->Write(prompt.data(), prompt.size());
-    }
-    proc->CloseOutput();
+    prompt.push_back('\n');
+    m_feed.Reset();
+    m_feed.Queue(prompt);
+    m_feed.CloseWhenDrained();
+    m_feed.Pump(proc);
     m_timer.Start(40);
     return true;
 }
@@ -155,7 +160,10 @@ void CliBackend::Detach() {
     Cancel();
 }
 
-void CliBackend::OnTimer(wxTimerEvent&) { Pump(); }
+void CliBackend::OnTimer(wxTimerEvent&) {
+    Pump();
+    if (m_proc) m_feed.Pump(m_proc);
+}
 
 void CliBackend::Pump() {
     if (!m_proc) return;
@@ -199,6 +207,9 @@ void CliBackend::OnProcessEnd(int status) {
     m_timer.Stop();
     m_proc = nullptr;
     m_pid = 0;
+    if (m_feed.Pending() > 0 || m_feed.Failed())
+        Error(wxString::Format("Prompt tidak terkirim seluruhnya ke CLI (%zu byte tersisa).", m_feed.Pending()).utf8_string());
+    m_feed.Reset();
     if (status != 0 && !m_failed) {
         std::string tail = StripAnsi(m_err);
         if (tail.size() > 1500) tail = tail.substr(tail.size() - 1500);

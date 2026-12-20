@@ -22,7 +22,8 @@ struct Document {
     bool modified = false;
     bool large = false;     // > 20 MB: tanpa lexer & folding
     bool readOnly = false;  // > 200 MB
-    wxDateTime mtime;
+    wxDateTime mtime;          // waktu & ukuran di disk saat terakhir dibaca/disimpan:
+    long long diskSize = -1;   //   dipakai untuk mendeteksi perubahan dari program lain
     int caret = 0, anchor = 0, firstLine = 0, xOffset = 0;
     int pendingLine = -1;
 

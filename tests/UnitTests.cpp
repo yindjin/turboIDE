@@ -1,5 +1,6 @@
 // Uji logika non-GUI: parser error, deteksi bahasa/indent, rencana build,
 // validasi JSON, parser SSE. Jalankan: ctest atau ./turbo_tests
+#include "ai/AuthStatus.h"
 #include "ai/SseParser.h"
 #include "build/BuildPlan.h"
 #include "build/ErrorParser.h"
@@ -10,20 +11,28 @@
 #include "lang/Languages.h"
 #include "util/Config.h"
 #include "util/Json.h"
+#include "util/StdinFeeder.h"
 #include "util/Utf8Locale.h"
 
 #include <wx/app.h>
 #include <wx/file.h>
 #include <wx/filename.h>
 #include <wx/init.h>
+#include <wx/process.h>
 #include <wx/stdpaths.h>
 #include <wx/stc/stc.h>
 #include <wx/utils.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
+
+#ifndef __WXMSW__
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 static int g_fail = 0, g_pass = 0;
 #define CHECK(cond)                                                                   \
@@ -101,6 +110,23 @@ static void TestErrorParser() {
     CHECK(l.file == Norm("/p/lib/main.dart") && l.line == 12 && l.warning);
     CHECK(Parse("hello world").line == -1);
     CHECK(Parse("BUILD SUCCESSFUL in 1s").line == -1);
+}
+
+static void TestErrorParserRobust() {
+    // Nomor baris raksasa dari output program: dulu std::stoi melempar out_of_range dan
+    // aplikasi tertutup. Sekarang baris itu dianggap teks biasa.
+    CHECK(Parse("  File \"a.py\", line 99999999999999").line == -1);
+    CHECK(Parse("  File \"a.py\", line 99999999999999999999999999").line == -1);
+    CHECK(Parse("x.rs:99999999999999999999:1: error: x").line == -1);
+    CHECK(Parse("   --> src/main.rs:3:99999999999999999999").line == -1);
+    CHECK(Parse("Main.java:0: error: x").line == -1);
+    ErrorContext sql;
+    sql.stdinFile = Norm("/tmp/q.sql");
+    sql.lineOffset = 2147483000;  // offset + nomor baris tidak boleh meluap
+    CHECK(Parse("ERROR 1064 (42000) at line 99999999999: x", sql).line == -1);
+    CHECK(Parse("  File \"/x/a.py\", line 12").line == 12);  // baris normal tetap dikenali
+    std::string longLine(5000, '9');
+    CHECK(Parse("  File \"a.py\", line " + longLine).line == -1);
 }
 
 static void TestLanguages() {
@@ -203,6 +229,23 @@ static void TestJavaPlans() {
     CHECK(p.steps.size() == 2 && Has(p.steps[0].argv, "-sourcepath") && p.steps[0].argv[p.steps[0].argv.size() - 2].EndsWith("loose" + kSep + "src"));
     CHECK(p.steps.size() == 2 && p.steps[1].argv.Last() == "app.Hello");
 
+    // Run (tanpa Compile) tetap mengompilasi walau Hello.class lebih baru dari file aktif:
+    // file lain (mis. Helper.java) bisa berubah tanpa menyentuh Hello.java.
+    if (p.steps.size() == 2) {
+        const int d = p.steps[0].argv.Index("-d");
+        CHECK(d != wxNOT_FOUND);
+        if (d != wxNOT_FOUND) {
+            const wxString cls = p.steps[0].argv[d + 1] + kSep + "app" + kSep + "Hello.class";
+            wxFileName::Mkdir(wxFileName(cls).GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+            wxFile(cls, wxFile::write).Write("x", 1);
+            const wxDateTime future = wxDateTime::Now() + wxTimeSpan::Hours(1);
+            wxFileName(cls).SetTimes(&future, &future, nullptr);
+            BuildPlan run = Plan(BuildAction::Run, loose, LangId::Java, ps, "package app;\npublic class Hello {}\n");
+            CHECK(run.steps.size() == 2 && run.steps[0].argv.Index("-sourcepath") != wxNOT_FOUND);
+            wxRemoveFile(cls);
+        }
+    }
+
     ProjectSettings forced;
     forced.javaTool = JavaTool::Maven;
     p = Plan(BuildAction::Run, loose, LangId::Java, forced, "package app;\npublic class Hello {}\n");
@@ -232,6 +275,18 @@ static void TestOtherPlans() {
     wxString rs = Make("rs/main.rs", "fn main(){}\n");
     p = Plan(BuildAction::Run, rs, LangId::Rust, ps);
     CHECK(p.label == "Rust · rustc" && p.steps.size() == 2 && Has(p.steps[0].argv, "2024"));
+    if (p.steps.size() == 2) {  // binary lebih baru dari main.rs tetap dikompilasi ulang (mod lain bisa berubah)
+        const int o = p.steps[0].argv.Index("-o");
+        CHECK(o != wxNOT_FOUND);
+        if (o != wxNOT_FOUND) {
+            const wxString bin = p.steps[0].argv[o + 1];
+            wxFile(bin, wxFile::write).Write("x", 1);
+            const wxDateTime future = wxDateTime::Now() + wxTimeSpan::Hours(1);
+            wxFileName(bin).SetTimes(&future, &future, nullptr);
+            CHECK(Plan(BuildAction::Run, rs, LangId::Rust, ps).steps.size() == 2);
+            wxRemoveFile(bin);
+        }
+    }
     wxString html = Make("web/index.html", "<p>x</p>\n");
     p = Plan(BuildAction::Run, html, LangId::HTML, ps);
     CHECK(p.openUrl.StartsWith("file:"));
@@ -288,6 +343,123 @@ static void TestJsonAndSse() {
     CHECK(json::Str(d.Root(), "/delta/text") == "Halo");
 }
 
+static void TestFileIO() {
+    LoadedFile lf;
+    wxString err;
+    // UTF-16 normal terbaca; yang rusak/terpotong (byte ganjil) ditolak — dulu terbuka
+    // kosong tanpa error, lalu Save menghapus isinya.
+    const std::string le = std::string("\xFF\xFE", 2) + std::string("h\0i\0", 4);
+    CHECK(ReadTextFile(Make("enc/ok16le.txt", le), &lf, &err) && lf.utf8 == "hi" && lf.enc == Encoding::Utf16LE);
+    err.clear();
+    CHECK(!ReadTextFile(Make("enc/cut16le.txt", le + "x"), &lf, &err) && !err.empty());
+    const std::string be = std::string("\xFE\xFF", 2) + std::string("\0h\0i", 4);
+    CHECK(ReadTextFile(Make("enc/ok16be.txt", be), &lf, &err) && lf.utf8 == "hi" && lf.enc == Encoding::Utf16BE);
+    err.clear();
+    CHECK(!ReadTextFile(Make("enc/cut16be.txt", be.substr(0, 5)), &lf, &err) && !err.empty());
+    CHECK(ReadTextFile(Make("enc/bom16.txt", std::string("\xFF\xFE", 2)), &lf, &err) && lf.utf8.empty());  // hanya BOM
+    // Surrogate tanpa pasangan (U+D800 lalu 'a') juga rusak: ditolak, bukan terbuka kosong.
+    err.clear();
+    CHECK(!ReadTextFile(Make("enc/lone16.txt", std::string("\xFF\xFE\x00\xD8" "a\0", 6)), &lf, &err) && !err.empty());
+
+#ifndef __WXMSW__
+    // Simpan lewat symlink: tulis ke file aslinya, symlink tetap symlink.
+    const wxString real = Make("link/asli.txt", "lama\n");
+    const wxString link = g_tmp + "/link/link.txt";
+    CHECK(symlink(real.fn_str(), link.fn_str()) == 0);
+    CHECK(WriteTextFile(link, "baru\n", 5, Encoding::Utf8, &err));
+    struct stat st;
+    CHECK(lstat(link.fn_str(), &st) == 0 && S_ISLNK(st.st_mode));
+    CHECK(ReadTextFile(real, &lf, &err) && lf.utf8 == "baru\n");
+    CHECK(WriteTextFile(link, "lagi\n", 5, Encoding::Utf8, &err) && ReadTextFile(real, &lf, &err) && lf.utf8 == "lagi\n");
+#endif
+}
+
+// Pipe tiruan: tiap "tick" pembaca hanya menguras `budget` byte — seperti mysql yang
+// lambat membaca. Saat budget habis Write() menulis 0 byte tanpa error (EAGAIN).
+class ThrottledPipe : public wxOutputStream {
+public:
+    ThrottledPipe(std::string* sink, size_t* budget, bool* broken) : m_sink(sink), m_budget(budget), m_broken(broken) {}
+
+protected:
+    size_t OnSysWrite(const void* buf, size_t n) override {
+        if (*m_broken) {
+            m_lasterror = wxSTREAM_WRITE_ERROR;
+            return 0;
+        }
+        const size_t k = std::min(n, *m_budget);
+        m_sink->append(static_cast<const char*>(buf), k);
+        *m_budget -= k;
+        return k;
+    }
+
+private:
+    std::string* m_sink;
+    size_t* m_budget;
+    bool* m_broken;
+};
+
+static void TestStdinFeeder() {
+    std::string data;
+    for (int i = 0; i < 5000; ++i) data += "INSERT INTO t VALUES (" + std::to_string(i) + ", 'baris uji panjang');\n";
+    CHECK(data.size() > 200000);
+    std::string got;
+    size_t budget = 0;
+    bool broken = false;
+    wxProcess proc;  // tidak dijalankan; hanya wadah stream stdin
+    proc.SetPipeStreams(nullptr, new ThrottledPipe(&got, &budget, &broken), nullptr);
+    StdinFeeder f;
+    f.Queue(data);
+    f.CloseWhenDrained();
+    f.Pump(&proc);  // pipe penuh: tidak ada yang hilang, tidak ada yang dilewati
+    CHECK(got.empty() && f.Pending() == data.size() && proc.GetOutputStream() != nullptr);
+    int ticks = 0;
+    while (proc.GetOutputStream() && ticks < 1000) {
+        budget = 65536;
+        f.Pump(&proc);
+        ++ticks;
+    }
+    CHECK(got == data);  // dulu: hanya 65.536 byte yang sampai
+    CHECK(f.Pending() == 0 && !f.Failed() && ticks >= 4);
+    CHECK(proc.GetOutputStream() == nullptr);  // stdin ditutup setelah semuanya terkirim
+
+    // Pembaca keluar lebih dulu (EPIPE) → gagal, sisa data tercatat.
+    std::string got2;
+    size_t budget2 = 1000;
+    bool broken2 = false;
+    wxProcess proc2;
+    proc2.SetPipeStreams(nullptr, new ThrottledPipe(&got2, &budget2, &broken2), nullptr);
+    StdinFeeder g;
+    g.Queue(data);
+    g.CloseWhenDrained();
+    g.Pump(&proc2);
+    broken2 = true;
+    g.Pump(&proc2);
+    CHECK(g.Failed() && g.Pending() == data.size() - 1000 && got2.size() == 1000);
+}
+
+static void TestAuthStatus() {
+    wxString d;
+    CHECK(auth::ParseStatus(AiProvider::Claude, 0, "{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}", &d) ==
+              auth::LoggedIn && d == "claude.ai");
+    CHECK(auth::ParseStatus(AiProvider::Claude, 1, "{\"loggedIn\": false}\n", &d) == auth::LoggedOut);
+    CHECK(auth::ParseStatus(AiProvider::Claude, 1, "error: unknown option '--json'\n", &d) == auth::Unknown);
+    CHECK(auth::ParseStatus(AiProvider::OpenAI, 0, "Logged in using ChatGPT\n", &d) == auth::LoggedIn && d == "ChatGPT");
+    CHECK(auth::ParseStatus(AiProvider::OpenAI, 1, "Not logged in\n", &d) == auth::LoggedOut);
+    CHECK(auth::ParseStatus(AiProvider::OpenAI, 0, "Logged in using an API key - sk-proj-***ABCD\n", &d) ==
+              auth::LoggedIn && d == "API key");  // key yang disamarkan pun tidak ikut ditampilkan
+    CHECK(auth::ParseStatus(AiProvider::OpenAI, 2, "error: unrecognized subcommand 'status'\n", &d) == auth::Unknown);
+    CHECK(auth::ParseStatus(AiProvider::Gemini, 0, "", &d) == auth::Unknown);
+    const wxString pad(wxUniChar('a'), 40);
+    CHECK(auth::LooksLikeApiKey(AiProvider::Claude, "sk-ant-api03-" + pad));
+    CHECK(auth::LooksLikeApiKey(AiProvider::Claude, "  sk-ant-api03-" + pad + "\n"));  // spasi/newline di tepi
+    CHECK(!auth::LooksLikeApiKey(AiProvider::OpenAI, "sk-ant-api03-" + pad));
+    CHECK(auth::LooksLikeApiKey(AiProvider::OpenAI, "sk-proj-" + pad));
+    CHECK(auth::LooksLikeApiKey(AiProvider::Gemini, "AIza" + wxString(wxUniChar('c'), 35)));
+    CHECK(!auth::LooksLikeApiKey(AiProvider::Claude, "sk-ant-api03 ini kalimat biasa, bukan key sama sekali"));
+    CHECK(!auth::LooksLikeApiKey(AiProvider::Gemini, "AIza-pendek"));
+    CHECK(!auth::LooksLikeApiKey(AiProvider::OpenAI, "def main():\n    print('sk-" + pad + "')"));
+}
+
 int main(int argc, char** argv) {
     EnsureUtf8Locale();  // sama seperti aplikasi: literal UTF-8 → wxString
     wxInitializer init(argc, argv);
@@ -300,11 +472,15 @@ int main(int argc, char** argv) {
     config::Init();
     TestUtf8Literals();
     TestErrorParser();
+    TestErrorParserRobust();
     TestLanguages();
     TestIndentDetect();
     TestJavaPlans();
     TestOtherPlans();
     TestJsonAndSse();
+    TestFileIO();
+    TestStdinFeeder();
+    TestAuthStatus();
     wxFileName::Rmdir(g_tmp, wxPATH_RMDIR_RECURSIVE);
     std::printf("%d lulus, %d gagal\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

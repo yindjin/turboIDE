@@ -142,11 +142,6 @@ wxString FindUp(const wxString& startDir, std::initializer_list<const char*> nam
     return {};
 }
 
-bool NewerThan(const wxString& a, const wxString& b) {
-    if (!wxFileName::FileExists(a) || !wxFileName::FileExists(b)) return false;
-    return wxFileName(a).GetModificationTime().IsLaterThan(wxFileName(b).GetModificationTime());
-}
-
 std::string TrimStr(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r");
     if (a == std::string::npos) return {};
@@ -287,10 +282,9 @@ void JavaJavac(Ctx& c, const JavaInfo& j) {
         c.plan.steps.push_back(compile);
         return;
     }
-    wxString rel = j.mainClass;
-    rel.Replace(".", Sep());
-    bool fresh = NewerThan(Join(out, rel + ".class"), c.file);
-    if (c.r.action == BuildAction::CompileRun || !fresh) c.plan.steps.push_back(compile);
+    // Selalu compile sebelum Run: file lain (mis. Helper.java) bisa berubah tanpa
+    // menyentuh file aktif; javac + -sourcepath ikut mengompilasi dependensinya.
+    c.plan.steps.push_back(compile);
     wxArrayString run = Args({java});
 #ifdef __WXMSW__
     run.Add("-Dstdout.encoding=UTF-8");
@@ -411,7 +405,7 @@ void PlanRust(Ctx& c) {
         c.plan.steps.push_back(compile);
         return;
     }
-    if (c.r.action == BuildAction::CompileRun || !NewerThan(out, c.file)) c.plan.steps.push_back(compile);
+    c.plan.steps.push_back(compile);  // `mod x;` bisa menarik file lain → jangan percaya timestamp file aktif
     c.plan.steps.push_back(Step(c.name, Args({out}), CwdFor(c)));
 }
 

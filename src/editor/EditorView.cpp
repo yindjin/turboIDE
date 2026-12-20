@@ -134,6 +134,7 @@ bool EditorView::Load(Document* d, wxString* err, bool allowBinary) {
     d->loaded = true;
     d->modified = false;
     d->mtime = FileMTime(d->path);
+    d->diskSize = FileSize(d->path);
     if (keepLine >= 0) {
         GoToLine(std::min(keepLine, GetLineCount() - 1));
     } else if (d->pendingLine >= 0) {
@@ -159,6 +160,7 @@ bool EditorView::Save(Document* d, const wxString& path, wxString* err) {
         SetSavePoint();
         d->path = path;
         d->mtime = FileMTime(path);
+        d->diskSize = FileSize(path);
         d->modified = false;
     }
     if (switched) {
@@ -257,6 +259,25 @@ void EditorView::GoToLine(int line, int col) {
 
 void EditorView::MarkError(int line) { MarkerAdd(line, theme::kMarkError); }
 void EditorView::ClearErrorMarks() { MarkerDeleteAll(theme::kMarkError); }
+
+int EditorView::ReplaceAll(const wxString& what, const wxString& with, int sciFlags) {
+    if (what.empty()) return 0;
+    SetSearchFlags(sciFlags);
+    BeginUndoAction();
+    int count = 0;
+    int from = 0;
+    for (;;) {
+        SetTargetRange(from, GetLength());
+        if (SearchInTarget(what) < 0) break;
+        // Maju sebesar panjang pengganti (boleh 0): teks hasil penggantian tidak dicari
+        // ulang, dan kecocokan yang bersebelahan ("aaaa" → "") tidak terlewat.
+        const int len = ReplaceTarget(with);
+        from = GetTargetStart() + len;
+        if (++count > 1000000) break;
+    }
+    EndUndoAction();
+    return count;
+}
 
 std::string EditorView::RawText(int start, int end) {
     if (end <= start) return {};

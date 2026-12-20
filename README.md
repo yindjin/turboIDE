@@ -66,6 +66,8 @@ Uji unit: `cmake -S . -B build -DTURBO_TESTS=ON && cmake --build build && ctest 
 - **Editor**: satu kontrol Scintilla untuk semua tab (tab = dokumen), auto-indent & re-indent per bahasa,
   deteksi gaya indent file, indent guide, pencocokan kurung, folding, komentar (Ctrl+/), cari & ganti,
   go to line, UTF-8/UTF-16/Latin-1 + LF/CRLF, buka ulang sesi terakhir (tab dibaca dari disk saat diklik).
+- **Aman untuk file**: file yang sudah diubah program lain ditanyakan dulu sebelum ditimpa; simpan lewat
+  symlink menulis ke file aslinya; file UTF-16 yang rusak/terpotong tidak dibuka (isinya tidak hilang).
 - **Buka**: di macOS, ⌘O bisa memilih file maupun folder proyek; di Windows/Linux folder dibuka lewat
   *File › Open Folder…* (Ctrl+Shift+O).
 - **Tema**: Dark (Catppuccin Mocha) dan White (aksen Latte di atas putih), ganti instan (Ctrl+Alt+T).
@@ -97,7 +99,10 @@ Uji unit: `cmake -S . -B build -DTURBO_TESTS=ON && cmake --build build && ctest 
 | Gradle | `build.gradle(.kts)` / `settings.gradle(.kts)`, pakai `gradlew` bila ada | `gradle classes` | `gradle -q run` (butuh plugin `application`) |
 | Maven | `pom.xml`, pakai `mvnw` bila ada | `mvn -B compile` | `mvn -q compile exec:java -Dexec.mainClass=<class file aktif>` |
 | Ant | `build.xml` | target `compile`/`build`/default | target `run` |
-| javac | file tunggal | `javac -d <cache> -sourcepath <root package>` | `java -cp <cache> <pkg.Class>` |
+| javac | file tunggal | `javac -d <cache> -sourcepath <root package>` | javac dulu, lalu `java -cp <cache> <pkg.Class>` |
+
+Run dengan javac (dan rustc) selalu mengompilasi ulang dulu, jadi perubahan di file lain yang dipakai
+(mis. `Helper.java` atau `mod util;`) selalu ikut terbawa.
 
 **Flutter** dikenali dari `pubspec.yaml` yang memakai `sdk: flutter` (selain itu file `.dart` dijalankan dengan
 `dart run`). Device default = desktop OS ini (`macos` / `windows` / `linux`); ganti per proyek lewat
@@ -111,12 +116,19 @@ bisa diganti lewat status bar. Koneksi database diatur di *Run › Koneksi Datab
 
 Dua mode per provider (tombol **Login…**):
 
-- **API key** — streaming SSE langsung dari turboIDE lewat stack HTTP milik OS; key disimpan di keychain OS
-  (atau dibaca dari `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`). Daftar model diambil dari API.
-- **Akun langganan via CLI resmi** — `claude` (Claude Code), `codex` (OpenAI Codex CLI), `gemini` (Gemini CLI)
-  dijalankan headless di folder proyek. Login dikerjakan CLI-nya sendiri; turboIDE tidak menyentuh token.
+- **Akun langganan (paling mudah, tanpa API key)** — tombol *Login dengan claude.ai / ChatGPT / Google*
+  menjalankan login resmi CLI vendor di terminal: `claude auth login` dan `codex login` langsung membuka
+  halaman login di browser; di `gemini` pilih *Login with Google*. turboIDE mendeteksi login selesai
+  (`claude auth status`, `codex login status`, atau file kredensial Gemini CLI) lalu otomatis beralih ke
+  akun itu. Chat dijalankan lewat CLI tersebut — `claude` (Claude Code), `codex` (OpenAI Codex CLI),
+  `gemini` (Gemini CLI) — secara headless di folder proyek. Token akun tetap disimpan CLI-nya sendiri;
+  turboIDE tidak membaca, menyalin, atau menyimpannya.
   Saklar *Agent boleh edit file* → `--permission-mode acceptEdits` / `--sandbox workspace-write` /
   `--approval-mode auto_edit`. Setelah agent selesai, file yang berubah dimuat ulang.
+- **API key (bayar per pemakaian)** — *Buat API key…* membuka halaman key vendor; key yang Anda salin
+  terisi dari clipboard dan divalidasi saat kembali ke dialog. Streaming SSE langsung dari turboIDE lewat
+  stack HTTP milik OS; key disimpan di keychain OS (atau dibaca dari `ANTHROPIC_API_KEY` /
+  `OPENAI_API_KEY` / `GEMINI_API_KEY`). Daftar model diambil dari API.
 
 Lampirkan file aktif / seleksi dengan tombol `+ File` / `+ Seleksi`; klik kanan blok kode di jawaban untuk
 menyisipkannya ke editor.
@@ -160,6 +172,7 @@ jadi angkanya naik-turun mengikuti ukuran jendela.
 | `--selftest-memory=MB` | ukur RAM (median 3 sampel) lalu keluar |
 | `--selftest-build=compile\|run\|compilerun [--stdin=teks]` | jalankan build file aktif, cetak Output, keluar |
 | `--selftest-ai=prompt` | kirim prompt dari AI box, cetak chat, keluar |
+| `--selftest-editor` | uji Replace All di komponen editor asli, keluar (exit 1 bila gagal) |
 | `--screenshot=file.png` | render jendela ke PNG |
 | `--show-ai` | buka AI box saat start |
 

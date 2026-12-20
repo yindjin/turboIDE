@@ -35,6 +35,9 @@ public:
     void ClearErrorMarks();
 
     std::string RawText(int start, int end);
+    // Ganti semua kemunculan (teks biasa, bukan regex) dalam satu langkah undo.
+    // sciFlags = wxSTC_FIND_MATCHCASE / wxSTC_FIND_WHOLEWORD. Hasil = jumlah penggantian.
+    int ReplaceAll(const wxString& what, const wxString& with, int sciFlags);
     std::string LineRaw(int line);  // tanpa EOL
     wxString EolString() const;
 

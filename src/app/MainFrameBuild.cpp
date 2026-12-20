@@ -97,6 +97,7 @@ void MainFrame::DoBuild(BuildAction action) {
 
 void MainFrame::OnBuildFinished(bool ok) {
     m_toolbar->EnableTool(ID_STOP, false);
+    CheckExternalChanges();  // program yang dijalankan bisa mengubah file yang sedang terbuka
     int marked = 0;
     if (Document* d = Active()) {
         for (const ErrorLoc& e : m_output->Errors())
@@ -278,6 +279,55 @@ void MainFrame::FinishBuildSelfTest(bool ok) {
     extern void SetAppExitCode(int);
     SetAppExitCode(ok ? 0 : 1);
     CallAfter([this] { Close(true); });
+}
+
+void MainFrame::StartEditorSelfTest() {
+    if (m_selfTestLimit == 0) m_selfTestLimit = 100000;  // OnClose tanpa dialog konfirmasi
+    CallAfter([this] {
+        struct Case {
+            const char *text, *what, *with;
+            int flags;
+            const char* expect;
+            int count;
+        };
+        static const Case kCases[] = {
+            {"aaaa", "a", "", 0, "", 4},
+            {"a;;;;b", ";", "", 0, "ab", 4},
+            {"aaaa", "a", "b", 0, "bbbb", 4},
+            {"abab", "ab", "abab", 0, "abababab", 2},  // pengganti memuat teks yang dicari
+            {"Foo foo FOO", "foo", "x", wxSTC_FIND_MATCHCASE, "Foo x FOO", 1},
+            {"cat concat cat", "cat", "dog", wxSTC_FIND_WHOLEWORD, "dog concat dog", 2},
+            {"é;é;", ";", "", 0, "éé", 2},
+            {"", "a", "", 0, "", 0},
+            {"abc", "", "x", 0, "abc", 0},  // teks cari kosong ditolak
+        };
+        // Frame tersembunyi tersendiri: event editor tidak sampai ke tab yang sedang terbuka.
+        auto* host = new wxFrame(nullptr, wxID_ANY, "editor-selftest");
+        auto* ed = new EditorView(host);
+        int fails = 0;
+        for (const Case& c : kCases) {
+            ed->SetText(wxString::FromUTF8(c.text));
+            const int n = ed->ReplaceAll(wxString::FromUTF8(c.what), wxString::FromUTF8(c.with), c.flags);
+            const wxString got = ed->GetText();
+            const bool ok = got == wxString::FromUTF8(c.expect) && n == c.count;
+            fails += ok ? 0 : 1;
+            wxPrintf("[editor] %s Replace All \"%s\": '%s' → '%s' = \"%s\" (%d×)\n", ok ? "ok   " : "GAGAL",
+                     wxString::FromUTF8(c.text), wxString::FromUTF8(c.what), wxString::FromUTF8(c.with), got, n);
+        }
+        ed->SetText("a;;;;b");
+        ed->EmptyUndoBuffer();
+        ed->ReplaceAll(";", "", 0);
+        ed->Undo();  // satu langkah undo mengembalikan semuanya
+        const bool undoOk = ed->GetText() == "a;;;;b";
+        fails += undoOk ? 0 : 1;
+        wxPrintf("[editor] %s satu Undo mengembalikan Replace All\n", undoOk ? "ok   " : "GAGAL");
+        host->Destroy();
+        wxPrintf("[editor] selesai: %d gagal\n", fails);
+        fflush(stdout);
+        extern void SetAppExitCode(int);
+        SetAppExitCode(fails ? 1 : 0);
+        CallAfter([this] { Close(true); });
+    });
 }
 
 void MainFrame::StartAiSelfTest(const wxString& prompt) {

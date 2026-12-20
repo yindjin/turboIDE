@@ -1,5 +1,6 @@
 #pragma once
 #include "ai/AiTypes.h"
+#include "util/StdinFeeder.h"
 
 #include <wx/event.h>
 #include <wx/timer.h>
@@ -25,7 +26,7 @@ public:
 
     void OnProcessEnd(int status);
 
-    static wxString LoginCommand(AiProvider p);  // perintah yang dijalankan di terminal sistem
+    static wxString LoginCommand(AiProvider p);  // perintah login resmi, dijalankan di terminal sistem
 
 private:
     void OnTimer(wxTimerEvent&);
@@ -53,4 +54,5 @@ private:
     bool m_endsNewline = true;
     bool m_failed = false;
     wxString m_claudeSession;
+    StdinFeeder m_feed;  // prompt dikirim bertahap (bisa > 64 KB dengan lampiran)
 };

@@ -5,6 +5,11 @@
 #include <wx/stc/stc.h>
 #include <wx/strconv.h>
 
+#ifndef __WXMSW__
+#include <climits>
+#include <cstdlib>
+#endif
+
 const char* EncodingName(Encoding e) {
     switch (e) {
         case Encoding::Utf8: return "UTF-8";
@@ -60,13 +65,21 @@ long long FileSize(const wxString& path) {
     return s == wxInvalidSize ? -1 : static_cast<long long>(s.GetValue());
 }
 
-static std::string FromWide(const wxMBConv& conv, const char* p, size_t n) {
+// false = data UTF-16 rusak (mis. terpotong / jumlah byte ganjil).
+static bool FromWide(const wxMBConv& conv, const char* p, size_t n, std::string* out) {
+    out->clear();
+    if (n == 0) return true;
+    if (n % 2 != 0) return false;
     size_t outLen = 0;
     wxWCharBuffer w = conv.cMB2WC(p, n, &outLen);
-    if (!w.data() || outLen == wxCONV_FAILED) return {};
+    if (!w.data() || outLen == wxCONV_FAILED) return false;
     wxString s(w.data(), outLen);
     wxScopedCharBuffer u = s.utf8_str();
-    return std::string(u.data(), u.length());
+    // wchar_t 16-bit (Windows) meloloskan surrogate tanpa pasangan; konversi ke UTF-8
+    // lalu gagal jadi kosong. Teks kosong dari input tidak kosong = rusak.
+    if (outLen > 0 && u.length() == 0) return false;
+    out->assign(u.data(), u.length());
+    return true;
 }
 
 bool ReadTextFile(const wxString& path, LoadedFile* out, wxString* err) {
@@ -86,12 +99,16 @@ bool ReadTextFile(const wxString& path, LoadedFile* out, wxString* err) {
     if (raw.size() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
         out->enc = Encoding::Utf8Bom;
         out->utf8 = raw.substr(3);
-    } else if (raw.size() >= 2 && b[0] == 0xFF && b[1] == 0xFE) {
-        out->enc = Encoding::Utf16LE;
-        out->utf8 = FromWide(wxMBConvUTF16LE(), raw.data() + 2, raw.size() - 2);
-    } else if (raw.size() >= 2 && b[0] == 0xFE && b[1] == 0xFF) {
-        out->enc = Encoding::Utf16BE;
-        out->utf8 = FromWide(wxMBConvUTF16BE(), raw.data() + 2, raw.size() - 2);
+    } else if (raw.size() >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) {
+        const bool le = b[0] == 0xFF;
+        out->enc = le ? Encoding::Utf16LE : Encoding::Utf16BE;
+        const bool ok = le ? FromWide(wxMBConvUTF16LE(), raw.data() + 2, raw.size() - 2, &out->utf8)
+                           : FromWide(wxMBConvUTF16BE(), raw.data() + 2, raw.size() - 2, &out->utf8);
+        if (!ok) {  // jangan buka kosong: menyimpan nanti akan menghapus isinya
+            if (err) *err = wxString::Format("file %s rusak atau terpotong (%zu byte) — tidak dibuka agar isinya tidak hilang",
+                                             le ? "UTF-16 LE" : "UTF-16 BE", raw.size());
+            return false;
+        }
     } else {
         size_t probe = raw.size() < 8192 ? raw.size() : 8192;
         out->binary = raw.find('\0') < probe;
@@ -111,6 +128,14 @@ bool ReadTextFile(const wxString& path, LoadedFile* out, wxString* err) {
     }
     out->eol = DetectEol(out->utf8.data(), out->utf8.size());
     return true;
+}
+
+wxString RealPath(const wxString& path) {
+#ifndef __WXMSW__
+    char buf[PATH_MAX];
+    if (realpath(path.fn_str(), buf)) return wxString(buf, wxConvFile);
+#endif
+    return path;  // file baru (belum ada) atau Windows
 }
 
 bool WriteTextFile(const wxString& path, const char* utf8, size_t len, Encoding enc, wxString* err) {
@@ -140,8 +165,10 @@ bool WriteTextFile(const wxString& path, const char* utf8, size_t len, Encoding 
         bytes.append(buf.data(), outLen);
     }
     // Tulis ke file sementara lalu rename: file lama aman kalau terjadi crash.
+    // Lewat symlink? Tulis ke file aslinya, kalau tidak symlink berubah jadi file biasa.
+    const wxString target = RealPath(path);
     wxTempFile tmp;
-    if (!tmp.Open(path) || !tmp.Write(bytes.data(), bytes.size()) || !tmp.Commit()) {
+    if (!tmp.Open(target) || !tmp.Write(bytes.data(), bytes.size()) || !tmp.Commit()) {
         if (err) *err = "gagal menulis file (izin akses / disk penuh?)";
         return false;
     }

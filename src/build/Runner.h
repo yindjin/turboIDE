@@ -1,5 +1,6 @@
 #pragma once
 #include "build/ErrorParser.h"
+#include "util/StdinFeeder.h"
 
 #include <wx/arrstr.h>
 #include <wx/event.h>
@@ -15,10 +16,22 @@ class wxProcess;
 
 enum OutStyle { kOutText = 0, kOutStderr, kOutCmd, kOutInfo, kOutOk, kOutFail, kOutLinkErr, kOutLinkWarn, kOutInput };
 
-// Tujuan output (diimplementasikan OutputPanel).
+// Potongan output. startsLine = mulai di baris baru (tambahkan '\n' bila baris
+// sebelumnya belum selesai); text sudah memuat '\n' bila barisnya lengkap.
+struct OutChunk {
+    std::string text;
+    int style = 0;
+    bool startsLine = true;
+    bool hasLoc = false;
+    ErrorLoc loc;
+};
+
+// Tujuan output (diimplementasikan OutputPanel). Runner mengirim per kelompok
+// (satu kali per tick) supaya output besar tidak ditulis baris demi baris.
 class OutputSink {
 public:
     virtual ~OutputSink() = default;
+    virtual void AppendChunks(const std::vector<OutChunk>& chunks) = 0;
     virtual void Append(const std::string& utf8, int style) = 0;
     virtual void AppendLine(const std::string& utf8, int style, const ErrorLoc* loc = nullptr) = 0;
     virtual void SetRunning(bool running) = 0;
@@ -58,6 +71,8 @@ private:
     void Feed(int stream, const char* data, size_t n);
     void EmitLine(int stream, std::string line);
     void EmitPartial(int stream);
+    void Out(const std::string& text, int style, bool startsLine = true, const ErrorLoc* loc = nullptr);
+    void FlushOut();
     void OnTimer(wxTimerEvent&);
 
     OutputSink* m_out;
@@ -71,8 +86,8 @@ private:
     std::string m_pend[2];
     bool m_partialOpen[2] = {false, false};
     long long m_lastData[2] = {0, 0};
-    std::string m_stdin;
-    size_t m_stdinPos = 0;
+    StdinFeeder m_feed;
+    std::vector<OutChunk> m_batch;
     bool m_stopping = false;
 };
 

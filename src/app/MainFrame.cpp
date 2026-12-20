@@ -865,6 +865,25 @@ bool MainFrame::Save(Document* d, bool saveAs) {
         if (fd.ShowModal() != wxID_OK) return false;
         path = fd.GetPath();
     }
+    // File berubah di disk sejak dibuka/disimpan (program lain, Run, agent AI)? Tanya dulu.
+    if (!fresh && d->loaded && d->mtime.IsValid() && wxFileName::FileExists(path) &&
+        (FileMTime(path) != d->mtime || FileSize(path) != d->diskSize)) {
+        wxMessageDialog ask(this,
+                            "'" + d->Name() + "' sudah diubah oleh program lain sejak dibuka.\n\n"
+                            "Timpa: simpan isi editor (perubahan dari luar hilang).\n"
+                            "Muat ulang: pakai isi di disk (editan yang belum disimpan hilang).",
+                            "turboIDE", wxYES_NO | wxCANCEL | wxCANCEL_DEFAULT | wxICON_WARNING);
+        ask.SetYesNoCancelLabels("Timpa", "Muat ulang", "Batal");
+        const int r = ask.ShowModal();
+        if (r == wxID_CANCEL) return false;
+        if (r == wxID_NO) {
+            wxString err;
+            if (!m_editor->Load(d, &err)) wxMessageBox("Gagal memuat ulang: " + err, "turboIDE", wxICON_ERROR, this);
+            UpdateTab(d);
+            UpdateTitle();
+            return false;
+        }
+    }
     wxString err;
     if (!m_editor->Save(d, path, &err)) {
         wxMessageBox("Gagal menyimpan " + path + ":\n" + err, "turboIDE", wxICON_ERROR, this);
@@ -1007,7 +1026,7 @@ void MainFrame::CheckExternalChanges() {
         Document* d = up.get();
         if (!d->loaded || d->path.empty() || !d->mtime.IsValid()) continue;
         wxDateTime mt = FileMTime(d->path);
-        if (!mt.IsValid() || mt == d->mtime) continue;
+        if (!mt.IsValid() || (mt == d->mtime && FileSize(d->path) == d->diskSize)) continue;
         bool reload = !d->modified ||
                       wxMessageBox("'" + d->Name() + "' berubah di disk (oleh program lain / agent AI).\n"
                                    "Muat ulang dan buang perubahan yang belum disimpan?",
@@ -1020,7 +1039,8 @@ void MainFrame::CheckExternalChanges() {
             m_editor->Thaw();
             UpdateTab(d);
         } else {
-            d->mtime = mt;
+            d->mtime = mt;  // user memilih tetap: jangan tanya lagi untuk versi disk yang sama
+            d->diskSize = FileSize(d->path);
         }
     }
     m_checkingFiles = false;
@@ -1157,6 +1177,7 @@ void MainFrame::OnFindEvent(wxFindDialogEvent& e) {
     if (!Active()) return;
     const wxString what = e.GetFindString();
     const int flags = e.GetFlags();
+    if (what.empty()) return;
     if (t == wxEVT_FIND || t == wxEVT_FIND_NEXT) {
         FindText(what, flags);
     } else if (t == wxEVT_FIND_REPLACE) {
@@ -1165,20 +1186,10 @@ void MainFrame::OnFindEvent(wxFindDialogEvent& e) {
         if (match) m_editor->ReplaceSelection(e.GetReplaceString());
         FindText(what, flags | wxFR_DOWN);
     } else if (t == wxEVT_FIND_REPLACE_ALL) {
-        int sci = 0, count = 0;
+        int sci = 0;
         if (flags & wxFR_MATCHCASE) sci |= wxSTC_FIND_MATCHCASE;
         if (flags & wxFR_WHOLEWORD) sci |= wxSTC_FIND_WHOLEWORD;
-        m_editor->SetSearchFlags(sci);
-        m_editor->BeginUndoAction();
-        int from = 0;
-        for (;;) {
-            m_editor->SetTargetRange(from, m_editor->GetLength());
-            if (m_editor->SearchInTarget(what) < 0) break;
-            int len = m_editor->ReplaceTarget(e.GetReplaceString());
-            from = m_editor->GetTargetStart() + std::max(len, 1);
-            if (++count > 1000000) break;
-        }
-        m_editor->EndUndoAction();
+        const int count = m_editor->ReplaceAll(what, e.GetReplaceString(), sci);
         m_status->SetMessage(wxString::Format("%d penggantian", count), StatusBar::ToneOk);
     }
 }

@@ -20,6 +20,7 @@ public:
     explicit OutputPanel(wxWindow* parent);
 
     void Clear();
+    void AppendChunks(const std::vector<OutChunk>& chunks) override;
     void Append(const std::string& utf8, int style) override;
     void AppendLine(const std::string& utf8, int style, const ErrorLoc* loc = nullptr) override;
     void SetRunning(bool running) override;

@@ -107,6 +107,27 @@ jobs:
           $p = Start-Process -FilePath "${{ matrix.exe }}" -ArgumentList "--selftest-memory=${{ matrix.ram }}","tests/UnitTests.cpp" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "RAM melewati batas"; exit 1 }
 
+      # Replace All dll. diuji di komponen editor asli (bukan tiruan), lalu app keluar.
+      - name: Editor self-test (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: ${{ matrix.exe }} --selftest-editor
+
+      # Seperti RAM gate: jalannya app di Xvfb pada CI belum terbukti, jadi belum memblokir rilis.
+      - name: Editor self-test (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: xvfb-run -a ${{ matrix.exe }} --selftest-editor
+
+      - name: Editor self-test (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "${{ matrix.exe }}" -ArgumentList "--selftest-editor" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "Self-test editor gagal"; exit 1 }
+
       - name: Package
         run: bash .github/scripts/package.sh
 

@@ -7,6 +7,7 @@
 #include <wx/app.h>
 #include <wx/crt.h>
 #include <wx/filename.h>
+#include <wx/msgdlg.h>
 #include <wx/settings.h>
 #include <wx/snglinst.h>
 #include <wx/utils.h>
@@ -14,9 +15,19 @@
 #ifndef __WXOSX__
 #include <wx/ipc.h>
 #endif
+#ifndef __WXMSW__
+#include <signal.h>
+#endif
 
 #include <cstdlib>
+#include <exception>
 #include <memory>
+
+#ifndef __WXMSW__
+extern "C" {
+static void OnSigPipe(int) {}  // handler yang ditangkap kembali ke default saat exec
+}
+#endif
 
 namespace {
 
@@ -82,6 +93,16 @@ class TurboApp : public wxApp {
 public:
     bool OnInit() override {
         EnsureUtf8Locale();  // setelah GTK init (yang memanggil setlocale sendiri)
+#ifndef __WXMSW__
+        // Menulis ke stdin program yang sudah keluar memicu SIGPIPE (default: proses
+        // mati). Handler kosong — bukan SIG_IGN, yang ikut diwarisi program hasil Run —
+        // jadi write() cukup gagal dengan EPIPE dan StdinFeeder menanganinya.
+        struct sigaction sa = {};
+        sa.sa_handler = OnSigPipe;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        sigaction(SIGPIPE, &sa, nullptr);
+#endif
         SetAppName("turboIDE");
         SetAppDisplayName("turboIDE");
         SetVendorName("turboIDE");
@@ -108,6 +129,10 @@ public:
                 m_aiPrompt = a.AfterFirst('=');
                 continue;
             }
+            if (a == "--selftest-editor") {
+                m_editorTest = true;
+                continue;
+            }
             if (a == "--show-ai") {
                 m_showAi = true;
                 continue;
@@ -125,7 +150,7 @@ public:
         }
 
 #ifndef __WXOSX__
-        if (!selftest && m_shot.empty() && m_build.empty() && m_aiPrompt.empty()) {
+        if (!selftest && m_shot.empty() && m_build.empty() && m_aiPrompt.empty() && !m_editorTest) {
             m_single = std::make_unique<wxSingleInstanceChecker>("turboIDE-" + wxGetUserId());
             if (m_single->IsAnotherRunning() && SendToRunningInstance(files)) return false;
             m_ipc = std::make_unique<IpcServer>();
@@ -151,7 +176,24 @@ public:
         if (!m_build.empty()) m_frame->StartBuildSelfTest(m_build, m_stdin);
         if (!m_aiPrompt.empty()) m_frame->StartAiSelfTest(m_aiPrompt);
         if (!m_shot.empty()) m_frame->StartScreenshot(m_shot);
+        if (m_editorTest) m_frame->StartEditorSelfTest();
         return true;
+    }
+
+    // Jaring pengaman: exception yang lolos dari handler event tidak boleh
+    // menutup aplikasi (perubahan yang belum disimpan bisa hilang).
+    bool OnExceptionInMainLoop() override {
+        wxString what = "exception tak dikenal";
+        try {
+            throw;
+        } catch (const std::exception& e) {
+            what = wxString::FromUTF8(e.what());
+        } catch (...) {
+        }
+        wxMessageBox("Terjadi kesalahan internal dan aksi terakhir dibatalkan:\n" + what +
+                         "\n\nturboIDE tetap berjalan; simpan pekerjaan Anda.",
+                     "turboIDE", wxICON_ERROR);
+        return true;  // lanjutkan event loop
     }
 
     int OnRun() override {
@@ -182,6 +224,7 @@ private:
     MainFrame* m_frame = nullptr;
     wxArrayString m_pending;
     wxString m_shot, m_build, m_stdin, m_aiPrompt;
+    bool m_editorTest = false;
     bool m_showAi = false;
 #ifndef __WXOSX__
     std::unique_ptr<wxSingleInstanceChecker> m_single;

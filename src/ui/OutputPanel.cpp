@@ -8,6 +8,8 @@
 #include <wx/stc/stc.h>
 #include <wx/textctrl.h>
 
+#include <algorithm>
+
 namespace {
 constexpr int kMaxLines = 5000;
 constexpr int kTrimBy = 1000;
@@ -91,39 +93,71 @@ void OutputPanel::Clear() {
     m_trimmed = 0;
 }
 
-void OutputPanel::Append(const std::string& utf8, int style) {
-    if (utf8.empty()) return;
-    const int lines = m_view->GetLineCount();
-    const bool atEnd = m_view->GetFirstVisibleLine() + m_view->LinesOnScreen() >= lines - 1;
+void OutputPanel::AppendChunks(const std::vector<OutChunk>& chunks) {
+    if (chunks.empty()) return;
+    const bool atEnd = m_view->GetFirstVisibleLine() + m_view->LinesOnScreen() >= m_view->GetLineCount() - 1;
+    const int len0 = m_view->GetLength();
+    bool endsNl = len0 == 0 || m_view->GetCharAt(len0 - 1) == '\n';
+    int line = m_view->GetLineCount() - 1;  // baris tempat karakter berikutnya ditulis
+    std::string all;
+    std::vector<std::pair<int, int>> runs;  // (panjang, style)
+    std::vector<std::pair<int, ErrorLoc>> links;
+    for (const OutChunk& c : chunks) {
+        if (c.text.empty()) continue;
+        if (c.startsLine && !endsNl) {
+            all += '\n';
+            runs.push_back({1, kOutText});
+            ++line;
+        }
+        if (c.hasLoc) links.push_back({line + m_trimmed, c.loc});
+        all += c.text;
+        runs.push_back({static_cast<int>(c.text.size()), c.style});
+        line += static_cast<int>(std::count(c.text.begin(), c.text.end(), '\n'));
+        endsNl = c.text.back() == '\n';
+    }
+    if (all.empty()) return;
     m_view->SetReadOnly(false);
-    const int start = m_view->GetLength();
-    m_view->AppendTextRaw(utf8.data(), static_cast<int>(utf8.size()));
-    m_view->StartStyling(start);
-    m_view->SetStyling(static_cast<int>(utf8.size()), style);
+    m_view->AppendTextRaw(all.data(), static_cast<int>(all.size()));
+    m_view->StartStyling(len0);
+    for (const auto& r : runs) m_view->SetStyling(r.first, r.second);
     m_view->SetReadOnly(true);
+    for (auto& l : links) {
+        m_links[l.first] = l.second;
+        if (m_errors.size() < 500) m_errors.push_back(l.second);
+    }
     Trim();
     if (atEnd) m_view->ScrollToLine(m_view->GetLineCount());
 }
 
+void OutputPanel::Append(const std::string& utf8, int style) {
+    OutChunk c;
+    c.text = utf8;
+    c.style = style;
+    c.startsLine = false;
+    AppendChunks({c});
+}
+
 void OutputPanel::AppendLine(const std::string& utf8, int style, const ErrorLoc* loc) {
-    const int len = m_view->GetLength();
-    if (len > 0 && m_view->GetCharAt(len - 1) != '\n') Append("\n", kOutText);
-    const int line = m_view->GetLineCount() - 1 + m_trimmed;
-    Append(utf8 + "\n", style);
+    OutChunk c;
+    c.text = utf8 + "\n";
+    c.style = style;
     if (loc) {
-        m_links[line] = *loc;
-        if (m_errors.size() < 500) m_errors.push_back(*loc);
+        c.hasLoc = true;
+        c.loc = *loc;
     }
+    AppendChunks({c});
 }
 
 void OutputPanel::Info(const wxString& text, int style) { AppendLine(text.utf8_string(), style); }
 
 void OutputPanel::Trim() {
-    if (m_view->GetLineCount() <= kMaxLines) return;
+    const int lines = m_view->GetLineCount();
+    if (lines <= kMaxLines) return;
+    const int drop = lines - kMaxLines + kTrimBy;  // sekali hapus, walau satu batch sangat besar
     m_view->SetReadOnly(false);
-    m_view->DeleteRange(0, m_view->PositionFromLine(kTrimBy));
+    m_view->DeleteRange(0, m_view->PositionFromLine(drop));
     m_view->SetReadOnly(true);
-    m_trimmed += kTrimBy;
+    m_trimmed += drop;
     m_links.erase(m_links.begin(), m_links.lower_bound(m_trimmed));
 }
 

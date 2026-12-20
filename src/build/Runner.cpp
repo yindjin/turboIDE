@@ -101,7 +101,8 @@ void Runner::StartStep() {
         return;
     }
     BuildStep& s = m_steps[m_idx];
-    m_out->AppendLine(("$ " + DisplayCommand(s)).utf8_string(), kOutCmd);
+    Out(("$ " + DisplayCommand(s)).utf8_string() + "\n", kOutCmd);
+    FlushOut();
 
     std::map<wxString, wxString> env = {
         {"PYTHONUNBUFFERED", "1"}, {"PYTHONIOENCODING", "utf-8"}, {"NO_COLOR", "1"}, {"FORCE_COLOR", "0"},
@@ -116,7 +117,8 @@ void Runner::StartStep() {
     if (pid <= 0) {
         p->m_owner = nullptr;
         delete p;
-        m_out->AppendLine(("✘ Gagal menjalankan " + s.argv[0]).utf8_string(), kOutFail);
+        Out(("✘ Gagal menjalankan " + s.argv[0]).utf8_string() + "\n", kOutFail);
+        FlushOut();
         Finish(false);
         return;
     }
@@ -125,8 +127,12 @@ void Runner::StartStep() {
     m_pend[0].clear();
     m_pend[1].clear();
     m_partialOpen[0] = m_partialOpen[1] = false;
-    m_stdin = s.stdinData;
-    m_stdinPos = 0;
+    m_feed.Reset();
+    if (!s.stdinData.empty()) {  // SQL: kirim seluruh file/seleksi lalu tutup stdin
+        m_feed.Queue(s.stdinData);
+        m_feed.CloseWhenDrained();
+    }
+    m_feed.Pump(m_proc);
     m_watch.Start();
     m_out->SetRunning(true);
     m_timer.Start(30);
@@ -176,41 +182,54 @@ void Runner::EmitLine(int stream, std::string line) {
     line = StripAnsi(line);
     if (m_partialOpen[stream]) {  // awal baris sudah tampil sebagai prompt
         m_partialOpen[stream] = false;
-        m_out->Append(line + "\n", stream == 1 ? kOutStderr : kOutText);
+        Out(line + "\n", stream == 1 ? kOutStderr : kOutText, false);
         return;
     }
     ErrorLoc loc;
-    const ErrorContext& ctx = m_idx < m_steps.size() ? m_steps[m_idx].errCtx : ErrorContext();
+    static const ErrorContext kNone;
+    const ErrorContext& ctx = m_idx < m_steps.size() ? m_steps[m_idx].errCtx : kNone;
     if (ParseErrorLine(line, ctx, &loc)) {
-        m_out->AppendLine(line, loc.warning ? kOutLinkWarn : kOutLinkErr, &loc);
+        Out(line + "\n", loc.warning ? kOutLinkWarn : kOutLinkErr, true, &loc);
         return;
     }
-    m_out->AppendLine(line, stream == 1 ? kOutStderr : kOutText);
+    Out(line + "\n", stream == 1 ? kOutStderr : kOutText);
 }
 
 void Runner::EmitPartial(int stream) {
     std::string& p = m_pend[stream];
     if (p.empty()) return;
-    m_out->Append(StripAnsi(p), stream == 1 ? kOutStderr : kOutText);
+    Out(StripAnsi(p), stream == 1 ? kOutStderr : kOutText, false);
     p.clear();
     m_partialOpen[stream] = true;
+}
+
+void Runner::Out(const std::string& text, int style, bool startsLine, const ErrorLoc* loc) {
+    OutChunk c;
+    c.text = text;
+    c.style = style;
+    c.startsLine = startsLine;
+    if (loc) {
+        c.hasLoc = true;
+        c.loc = *loc;
+    }
+    m_batch.push_back(std::move(c));
+}
+
+void Runner::FlushOut() {
+    if (m_batch.empty()) return;
+    m_out->AppendChunks(m_batch);
+    m_batch.clear();
 }
 
 void Runner::OnTimer(wxTimerEvent&) {
     if (!m_proc) return;
     Pump();
     if (!m_proc) return;
-    if (m_stdinPos < m_stdin.size()) {
-        if (wxOutputStream* os = m_proc->GetOutputStream()) {
-            size_t n = std::min<size_t>(16384, m_stdin.size() - m_stdinPos);
-            os->Write(m_stdin.data() + m_stdinPos, n);
-            m_stdinPos += os->LastWrite() ? os->LastWrite() : n;
-        }
-        if (m_stdinPos >= m_stdin.size()) m_proc->CloseOutput();
-    }
+    m_feed.Pump(m_proc);
     long long now = wxGetLocalTimeMillis().GetValue();
     for (int s = 0; s < 2; ++s)
         if (!m_pend[s].empty() && now - m_lastData[s] > 120) EmitPartial(s);  // prompt tanpa newline
+    FlushOut();
 }
 
 void Runner::OnProcessEnd(int status) {
@@ -229,19 +248,30 @@ void Runner::OnProcessEnd(int status) {
     BuildStep& s = m_steps[m_idx];
     for (const wxString& f : s.tempFiles) wxRemoveFile(f);
     double secs = m_watch.Time() / 1000.0;
+    // Input (mis. file SQL) yang tidak terkirim penuh = gagal, jangan dilaporkan sukses.
+    const size_t unsent = m_feed.Pending();
+    const bool inputLost = !s.stdinData.empty() && (unsent > 0 || m_feed.Failed());
+    m_feed.Reset();
     if (m_stopping) {
-        m_out->AppendLine("■ Dihentikan", kOutFail);
+        Out("■ Dihentikan\n", kOutFail);
+        FlushOut();
         Finish(false);
         return;
     }
-    if (status != 0) {
-        m_out->AppendLine(wxString::Format("✘ %s gagal (exit %d) · %.2f s", s.title, status, secs).utf8_string(),
-                          kOutFail);
-        if (!s.failHint.empty()) m_out->AppendLine(("  " + s.failHint).utf8_string(), kOutInfo);
+    if (inputLost)
+        Out(wxString::Format("⚠ Input tidak terkirim seluruhnya: %zu dari %zu byte belum terkirim saat %s keluar.\n",
+                             unsent, s.stdinData.size(), wxFileName(s.argv[0]).GetName()).utf8_string(),
+            kOutFail);
+    if (status != 0 || inputLost) {
+        const wxString why = status != 0 ? wxString::Format("exit %d", status) : wxString("input terpotong");
+        Out(wxString::Format("✘ %s gagal (%s) · %.2f s\n", s.title, why, secs).utf8_string(), kOutFail);
+        if (!s.failHint.empty()) Out(("  " + s.failHint + "\n").utf8_string(), kOutInfo);
+        FlushOut();
         Finish(false);
         return;
     }
-    m_out->AppendLine(wxString::Format("✔ %s selesai · %.2f s", s.title, secs).utf8_string(), kOutOk);
+    Out(wxString::Format("✔ %s selesai · %.2f s\n", s.title, secs).utf8_string(), kOutOk);
+    FlushOut();
     ++m_idx;
     CallAfter([this] { StartStep(); });
 }
@@ -260,15 +290,16 @@ void Runner::Stop() {
 void Runner::SendInput(const wxString& text) {
     if (!m_proc) return;
     std::string data = text.utf8_string() + "\n";
-    if (wxOutputStream* os = m_proc->GetOutputStream()) os->Write(data.data(), data.size());
-    if (m_partialOpen[0] || m_partialOpen[1]) {
-        m_partialOpen[0] = m_partialOpen[1] = false;
-        m_out->Append(data, kOutInput);
-    } else {
-        m_out->AppendLine(text.utf8_string(), kOutInput);
-    }
+    m_feed.Queue(data);
+    m_feed.Pump(m_proc);
+    const bool continues = m_partialOpen[0] || m_partialOpen[1];  // menyambung prompt "Nama: "
+    m_partialOpen[0] = m_partialOpen[1] = false;
+    Out(data, kOutInput, !continues);
+    FlushOut();
 }
 
 void Runner::SendEof() {
-    if (m_proc) m_proc->CloseOutput();
+    if (!m_proc) return;
+    m_feed.CloseWhenDrained();
+    m_feed.Pump(m_proc);
 }
