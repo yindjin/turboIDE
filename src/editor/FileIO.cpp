@@ -65,11 +65,29 @@ long long FileSize(const wxString& path) {
     return s == wxInvalidSize ? -1 : static_cast<long long>(s.GetValue());
 }
 
-// false = data UTF-16 rusak (mis. terpotong / jumlah byte ganjil).
-static bool FromWide(const wxMBConv& conv, const char* p, size_t n, std::string* out) {
+// Surrogate harus berpasangan (D800–DBFF lalu DC00–DFFF). Dicek sendiri, karena
+// dengan wchar_t 16-bit (Windows) wx menyalin UTF-16 apa adanya tanpa validasi.
+static bool ValidUtf16(const char* p, size_t n, bool le) {
+    const auto* b = reinterpret_cast<const unsigned char*>(p);
+    auto unit = [&](size_t i) { return le ? unsigned(b[i] | b[i + 1] << 8) : unsigned(b[i] << 8 | b[i + 1]); };
+    for (size_t i = 0; i + 1 < n; i += 2) {
+        const unsigned u = unit(i);
+        if (u >= 0xDC00 && u <= 0xDFFF) return false;  // low tanpa high
+        if (u >= 0xD800 && u <= 0xDBFF) {
+            if (i + 3 >= n) return false;
+            const unsigned v = unit(i + 2);
+            if (v < 0xDC00 || v > 0xDFFF) return false;
+            i += 2;
+        }
+    }
+    return true;
+}
+
+// false = data UTF-16 rusak (terpotong / jumlah byte ganjil / surrogate tanpa pasangan).
+static bool FromWide(const wxMBConv& conv, const char* p, size_t n, bool le, std::string* out) {
     out->clear();
     if (n == 0) return true;
-    if (n % 2 != 0) return false;
+    if (n % 2 != 0 || !ValidUtf16(p, n, le)) return false;
     size_t outLen = 0;
     wxWCharBuffer w = conv.cMB2WC(p, n, &outLen);
     if (!w.data() || outLen == wxCONV_FAILED) return false;
@@ -102,8 +120,8 @@ bool ReadTextFile(const wxString& path, LoadedFile* out, wxString* err) {
     } else if (raw.size() >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) {
         const bool le = b[0] == 0xFF;
         out->enc = le ? Encoding::Utf16LE : Encoding::Utf16BE;
-        const bool ok = le ? FromWide(wxMBConvUTF16LE(), raw.data() + 2, raw.size() - 2, &out->utf8)
-                           : FromWide(wxMBConvUTF16BE(), raw.data() + 2, raw.size() - 2, &out->utf8);
+        const bool ok = le ? FromWide(wxMBConvUTF16LE(), raw.data() + 2, raw.size() - 2, true, &out->utf8)
+                           : FromWide(wxMBConvUTF16BE(), raw.data() + 2, raw.size() - 2, false, &out->utf8);
         if (!ok) {  // jangan buka kosong: menyimpan nanti akan menghapus isinya
             if (err) *err = wxString::Format("file %s rusak atau terpotong (%zu byte) — tidak dibuka agar isinya tidak hilang",
                                              le ? "UTF-16 LE" : "UTF-16 BE", raw.size());

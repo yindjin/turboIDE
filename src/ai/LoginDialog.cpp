@@ -137,7 +137,8 @@ public:
         getKey->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
             m_key->Clear();
             m_waitingKey = wxLaunchDefaultBrowser(auth::ApiKeyUrl(m_p));
-            SetApiStatus(m_waitingKey ? "Halaman API key terbuka di browser — salin key-nya, lalu kembali ke sini."
+            // Kedua cabang wxString: MSVC menolak ternary literal vs wxString (C2445, ambigu).
+            SetApiStatus(m_waitingKey ? wxString("Halaman API key terbuka di browser — salin key-nya, lalu kembali ke sini.")
                                       : wxString("Gagal membuka browser. Buka manual: ") + auth::ApiKeyUrl(m_p));
         });
         login->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {

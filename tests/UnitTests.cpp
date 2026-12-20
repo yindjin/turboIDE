@@ -360,6 +360,15 @@ static void TestFileIO() {
     // Surrogate tanpa pasangan (U+D800 lalu 'a') juga rusak: ditolak, bukan terbuka kosong.
     err.clear();
     CHECK(!ReadTextFile(Make("enc/lone16.txt", std::string("\xFF\xFE\x00\xD8" "a\0", 6)), &lf, &err) && !err.empty());
+    err.clear();
+    CHECK(!ReadTextFile(Make("enc/lowonly16.txt", std::string("\xFF\xFE" "a\0\x00\xDC", 6)), &lf, &err) && !err.empty());
+    err.clear();
+    CHECK(!ReadTextFile(Make("enc/hiend16.txt", std::string("\xFE\xFF\x00" "a\xD8\x3D", 6)), &lf, &err) && !err.empty());
+    // Pasangan surrogate yang sah (😀 = D83D DE00) tetap terbaca, LE maupun BE.
+    CHECK(ReadTextFile(Make("enc/emoji16le.txt", std::string("\xFF\xFE\x3D\xD8\x00\xDE", 6)), &lf, &err) &&
+          lf.utf8 == "\xF0\x9F\x98\x80");
+    CHECK(ReadTextFile(Make("enc/emoji16be.txt", std::string("\xFE\xFF\xD8\x3D\xDE\x00", 6)), &lf, &err) &&
+          lf.utf8 == "\xF0\x9F\x98\x80");
 
 #ifndef __WXMSW__
     // Simpan lewat symlink: tulis ke file aslinya, symlink tetap symlink.
