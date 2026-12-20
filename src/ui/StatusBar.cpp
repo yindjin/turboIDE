@@ -14,6 +14,8 @@ StatusBar::StatusBar(wxWindow* parent) : wxWindow(parent, wxID_ANY, wxDefaultPos
     Bind(wxEVT_PAINT, &StatusBar::OnPaint, this);
     Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { Relayout(); Refresh(); e.Skip(); });
     for (auto t : {wxEVT_LEFT_DOWN, wxEVT_MOTION, wxEVT_LEAVE_WINDOW}) Bind(t, &StatusBar::OnMouse, this);
+    m_clear.SetOwner(this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) { ClearTransient(); });
 }
 
 void StatusBar::SetText(Field f, const wxString& text) {
@@ -26,8 +28,15 @@ void StatusBar::SetText(Field f, const wxString& text) {
 void StatusBar::SetMessage(const wxString& text, Tone tone) {
     m_tone = tone;
     m_text[Message] = text;
+    if (!text.empty() && tone != ToneBusy) m_clear.StartOnce(10000);
+    else m_clear.Stop();
     Relayout();
     Refresh();
+}
+
+void StatusBar::ClearTransient() {
+    if (m_tone == ToneBusy || m_text[Message].empty()) return;
+    SetMessage(wxEmptyString);
 }
 
 void StatusBar::ApplyTheme() {

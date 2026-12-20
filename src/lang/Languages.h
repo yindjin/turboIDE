@@ -6,11 +6,11 @@
 
 // Semua aturan per bahasa ada di satu tabel data (Languages.cpp): lexer,
 // keyword, indent default, token komentar. Menambah/menghapus bahasa = ubah tabel.
-enum class LangId { Plain, Java, Python, PHP, JavaScript, HTML, Rust, MySQL, PostgreSQL, YAML, JSON };
+enum class LangId { Plain, Java, Python, PHP, JavaScript, HTML, Rust, MySQL, PostgreSQL, YAML, JSON, Dart };
 
 enum class IndentFamily {
     None,    // teks biasa: salin indent baris sebelumnya
-    Brace,   // { ( [  → Java, JS, PHP, Rust, JSON
+    Brace,   // { ( [  → Java, JS, PHP, Rust, JSON, Dart
     Python,  // ':' membuka blok
     Html,    // tag pembuka/penutup (+ JS/PHP tersemat)
     Sql,     // ( dan BEGIN … END

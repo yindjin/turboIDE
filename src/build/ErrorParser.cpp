@@ -7,7 +7,7 @@
 
 namespace {
 
-enum class Kind { Javac, Maven, Python, Php, Rust, NodeStack, NodeHead, Psql, Mysql, Generic };
+enum class Kind { Javac, Maven, Python, Php, Rust, NodeStack, NodeHead, Psql, Mysql, Dart, DartAnalyze, Generic };
 
 struct Pattern {
     Kind kind;
@@ -27,6 +27,8 @@ const std::vector<Pattern>& Patterns() {
             {Kind::NodeHead, R(R"re(^((?:[A-Za-z]:\\|/)[^:]+?\.(?:js|mjs|cjs)):(\d+)\s*$)re")},
             {Kind::Psql, R(R"re(^psql:(.+?):(\d+):\s*(ERROR|WARNING|FATAL))re")},
             {Kind::Mysql, R(R"re(^ERROR \d+ \(\w+\) at line (\d+))re")},
+            {Kind::Dart, R(R"re(^(.+?\.dart):(\d+):(\d+): (Error|Warning))re")},
+            {Kind::DartAnalyze, R(R"re(^\s*(error|warning|info) (?:-|•) (?:.*? • )?(.+?\.dart):(\d+):(\d+))re")},
             {Kind::Generic, R(R"re(^(.+?\.(?:rs|py|php|js|java|sql|ya?ml|json|html?)):(\d+):(\d+):\s*(error|warning))re")},
         };
     }();
@@ -85,6 +87,18 @@ bool ParseErrorLine(const std::string& lineIn, const ErrorContext& ctx, ErrorLoc
             case Kind::NodeHead:
                 loc.file = Resolve(m[1], ctx);
                 loc.line = std::stoi(m[2]);
+                break;
+            case Kind::Dart:
+                loc.file = Resolve(m[1], ctx);
+                loc.line = std::stoi(m[2]);
+                loc.col = std::stoi(m[3]);
+                loc.warning = m[4] == "Warning";
+                break;
+            case Kind::DartAnalyze:
+                loc.warning = m[1] != "error";
+                loc.file = Resolve(m[2], ctx);
+                loc.line = std::stoi(m[3]);
+                loc.col = std::stoi(m[4]);
                 break;
             case Kind::Psql:
                 loc.file = Resolve(m[1], ctx);

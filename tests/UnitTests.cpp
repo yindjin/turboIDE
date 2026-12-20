@@ -10,6 +10,7 @@
 #include "lang/Languages.h"
 #include "util/Config.h"
 #include "util/Json.h"
+#include "util/Utf8Locale.h"
 
 #include <wx/app.h>
 #include <wx/file.h>
@@ -58,6 +59,11 @@ static ErrorLoc Parse(const std::string& line, const ErrorContext& ctx = {}) {
 
 static bool Has(const wxArrayString& a, const wxString& s) { return a.Index(s) != wxNOT_FOUND; }
 
+static void TestUtf8Literals() {
+    wxString s = "build.xml tidak punya target 'run' › Java Build Tool …";
+    CHECK(!s.empty() && s.Contains("›") && s.Contains("run"));
+}
+
 static void TestErrorParser() {
     ErrorLoc l = Parse("/p/src/app/Hello.java:7: error: ';' expected");
     CHECK(l.file == Norm("/p/src/app/Hello.java") && l.line == 7 && !l.warning);
@@ -85,6 +91,14 @@ static void TestErrorParser() {
     l = Parse("ERROR 1064 (42000) at line 2: You have an error in your SQL syntax", sql);
     CHECK(l.file == "/p/q.sql" && l.line == 2);
     CHECK(Parse("ERROR 2002 (HY000): Can't connect to server on '127.0.0.1' (36)", sql).line == -1);
+    ErrorContext proj;
+    proj.cwd = "/p";
+    l = Parse("lib/main.dart:5:3: Error: Undefined name 'x'.", proj);
+    CHECK(l.file == Norm("/p/lib/main.dart") && l.line == 5 && l.col == 3 && !l.warning);
+    l = Parse("  error - lib/main.dart:7:9 - Undefined name 'y'. - undefined_identifier", proj);
+    CHECK(l.file == Norm("/p/lib/main.dart") && l.line == 7 && l.col == 9 && !l.warning);
+    l = Parse("   info • Use 'const' with the constructor • lib/main.dart:12:14 • prefer_const_constructors", proj);
+    CHECK(l.file == Norm("/p/lib/main.dart") && l.line == 12 && l.warning);
     CHECK(Parse("hello world").line == -1);
     CHECK(Parse("BUILD SUCCESSFUL in 1s").line == -1);
 }
@@ -99,6 +113,8 @@ static void TestLanguages() {
     CHECK(DetectLang("a.yml", nullptr, 0, LangId::MySQL) == LangId::YAML);
     CHECK(DetectLang("a.jsonc", nullptr, 0, LangId::MySQL) == LangId::JSON);
     CHECK(DetectLang("a.pgsql", nullptr, 0, LangId::MySQL) == LangId::PostgreSQL);
+    CHECK(DetectLang("main.dart", nullptr, 0, LangId::MySQL) == LangId::Dart);
+    CHECK(GetLang(LangId::Dart).family == IndentFamily::Brace && GetLang(LangId::Dart).indentWidth == 2);
     const std::string my = "CREATE TABLE `t` (id INT AUTO_INCREMENT) ENGINE=InnoDB;";
     const std::string pg = "CREATE TABLE t (id BIGSERIAL, j JSONB); SELECT x::text FROM t RETURNING id;";
     CHECK(DetectLang("q.sql", my.data(), my.size(), LangId::PostgreSQL) == LangId::MySQL);
@@ -227,6 +243,27 @@ static void TestOtherPlans() {
     CHECK(p.checkYaml);
     p = Plan(BuildAction::RunSelection, py, LangId::Python, ps);
     CHECK(!p.error.empty());
+
+    // Flutter: pubspec.yaml dengan sdk: flutter
+    toolchains::SetOverride("flutter", g_fakeTool);
+    toolchains::SetOverride("dart", g_fakeTool);
+    Make("flutterapp/pubspec.yaml", "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n");
+    wxString fmain = Make("flutterapp/lib/main.dart", "void main() {}\n");
+    p = Plan(BuildAction::Run, fmain, LangId::Dart, ps, "void main() {}\n");
+    CHECK(p.error.empty() && p.label == "Flutter" && p.steps.size() == 1);
+    CHECK(p.steps.size() == 1 && Has(p.steps[0].argv, "run") && Has(p.steps[0].argv, "-d") &&
+          !Has(p.steps[0].argv, "-t") && p.steps[0].cwd.EndsWith("flutterapp"));
+    p = Plan(BuildAction::Compile, fmain, LangId::Dart, ps, "void main() {}\n");
+    CHECK(p.steps.size() == 1 && Has(p.steps[0].argv, "analyze"));
+    wxString fother = Make("flutterapp/lib/demo.dart", "void main() => runApp(Demo());\n");
+    ProjectSettings chrome;
+    chrome.flutterDevice = "chrome";
+    p = Plan(BuildAction::Run, fother, LangId::Dart, chrome, "void main() => runApp(Demo());\n");
+    CHECK(p.steps.size() == 1 && Has(p.steps[0].argv, "chrome") && Has(p.steps[0].argv, "-t"));
+    // Dart biasa (tanpa pubspec Flutter)
+    wxString dfile = Make("dartcli/bin/hello.dart", "void main() => print(1);\n");
+    p = Plan(BuildAction::CompileRun, dfile, LangId::Dart, ps, "void main() => print(1);\n");
+    CHECK(p.error.empty() && p.label == "Dart" && p.steps.size() == 2 && Has(p.steps[1].argv, "run"));
 }
 
 static void TestJsonAndSse() {
@@ -252,6 +289,7 @@ static void TestJsonAndSse() {
 }
 
 int main(int argc, char** argv) {
+    EnsureUtf8Locale();  // sama seperti aplikasi: literal UTF-8 → wxString
     wxInitializer init(argc, argv);
     if (!init.IsOk()) return 2;
     g_tmp = wxFileName::CreateTempFileName("turbotest");
@@ -260,6 +298,7 @@ int main(int argc, char** argv) {
     wxSetEnv("TURBOIDE_CONFIG_DIR", g_tmp + "/config");
     g_fakeTool = wxStandardPaths::Get().GetExecutablePath();
     config::Init();
+    TestUtf8Literals();
     TestErrorParser();
     TestLanguages();
     TestIndentDetect();

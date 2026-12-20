@@ -64,6 +64,7 @@ ProjectSettings ProjectSettings::Load(const wxString& dir) {
     p.pg = {config::Str(g + "pg_host", "127.0.0.1"), config::Str(g + "pg_port", "5432"), config::Str(g + "pg_user"),
             config::Str(g + "pg_db")};
     p.phpPort = static_cast<int>(config::Int(g + "php_port", 8000));
+    p.flutterDevice = config::Str(g + "flutter_device");
     return p;
 }
 
@@ -80,6 +81,7 @@ void ProjectSettings::Save() const {
     config::Set(g + "pg_user", pg.user);
     config::Set(g + "pg_db", pg.database);
     config::SetInt(g + "php_port", phpPort);
+    config::Set(g + "flutter_device", flutterDevice);
     config::Flush();
 }
 
@@ -413,6 +415,60 @@ void PlanRust(Ctx& c) {
     c.plan.steps.push_back(Step(c.name, Args({out}), CwdFor(c)));
 }
 
+const char* DefaultFlutterDevice() {
+#if defined(__WXOSX__)
+    return "macos";
+#elif defined(__WXMSW__)
+    return "windows";
+#else
+    return "linux";
+#endif
+}
+
+// Flutter bila pubspec.yaml memakai SDK flutter; selain itu Dart biasa.
+void PlanDart(Ctx& c) {
+    const wxString root = FindUp(c.dir, {"pubspec.yaml"});
+    wxString pubspec;
+    if (!root.empty()) {
+        wxFile f(Join(root, "pubspec.yaml"));
+        if (f.IsOpened()) f.ReadAll(&pubspec);
+    }
+    const bool flutter = pubspec.Contains("sdk: flutter") || pubspec.Contains("flutter:");
+    if (flutter) {
+        wxString exe;
+        if (!Need(c.plan, "flutter", &exe)) return;
+        c.plan.label = "Flutter";
+        if (c.r.action == BuildAction::Compile) {
+            c.plan.steps.push_back(Step("flutter analyze", Args({exe, "analyze"}), root));
+            return;
+        }
+        wxString device = c.r.ps && !c.r.ps->flutterDevice.empty() ? c.r.ps->flutterDevice : wxString(DefaultFlutterDevice());
+        wxArrayString a = Args({exe, "run", "-d", device});
+        wxString rel = c.file.Mid(root.length() + 1);
+        rel.Replace("\\", "/");
+        if (rel != "lib/main.dart" && c.r.text.find("main(") != std::string::npos) {
+            a.Add("-t");  // file aktif punya main() sendiri → jadikan target
+            a.Add(c.file);
+        }
+        BuildStep s = Step("flutter run", a, root);
+        s.failHint = "Device '" + device + "'. Ganti lewat Run › Flutter Device… (mis. chrome, macos, windows, "
+                     "linux, atau id dari 'flutter devices'). Desktop perlu: flutter config --enable-<os>-desktop.";
+        c.plan.steps.push_back(s);
+        return;
+    }
+    wxString dart;
+    if (!Need(c.plan, "dart", &dart)) return;
+    c.plan.label = "Dart";
+    const wxString cwd = root.empty() ? CwdFor(c) : root;
+    BuildStep analyze = Step("dart analyze", Args({dart, "analyze", c.file}), cwd);
+    if (c.r.action == BuildAction::Compile) {
+        c.plan.steps.push_back(analyze);
+        return;
+    }
+    if (c.r.action == BuildAction::CompileRun) c.plan.steps.push_back(analyze);
+    c.plan.steps.push_back(Step("dart run", Args({dart, "run", c.file}), cwd));
+}
+
 void PlanSql(Ctx& c) {
     const LangId dialect = c.r.doc->lang;
     const bool pg = dialect == LangId::PostgreSQL;
@@ -508,6 +564,7 @@ BuildPlan MakeBuildPlan(const BuildRequest& r) {
         case LangId::PHP: PlanPhp(c); break;
         case LangId::JavaScript: PlanNode(c); break;
         case LangId::Rust: PlanRust(c); break;
+        case LangId::Dart: PlanDart(c); break;
         case LangId::MySQL:
         case LangId::PostgreSQL: PlanSql(c); break;
         case LangId::HTML:

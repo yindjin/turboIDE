@@ -35,4 +35,5 @@ enum {
     ID_CLOSE_ALL,
     ID_COPY_PATH,
     ID_CLEAR_OUTPUT,
+    ID_FLUTTER_DEVICE,
 };

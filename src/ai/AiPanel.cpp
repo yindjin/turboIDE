@@ -6,6 +6,7 @@
 #include "ai/LoginDialog.h"
 #include "build/Toolchains.h"
 #include "theme/Theme.h"
+#include "ui/Label.h"
 
 #include <wx/button.h>
 #include <wx/checkbox.h>
@@ -162,7 +163,7 @@ void AiPanel::FocusInput() { m_input->SetFocus(); }
 
 void AiPanel::UpdateAttachLabels() {
     wxString name = m_host->AiActiveFileName();
-    m_attFile->SetLabel(name.empty() ? wxString("+ File") : "+ " + name);
+    m_attFile->SetLabel(name.empty() ? wxString("+ File") : "+ " + NoMnemonic(name));
     m_attFile->Enable(!name.empty());
     Layout();
 }
@@ -205,20 +206,20 @@ void AiPanel::RefreshStatus() {
     const AiProvider p = Provider();
     switch (ModeOf(p)) {
         case AiMode::ApiKey:
-            m_status->SetLabel(ApiBackend::ApiKey(p).empty() ? "○ API key hilang dari keychain — klik Login"
+            m_status->SetLabelText(ApiBackend::ApiKey(p).empty() ? "○ API key hilang dari keychain — klik Login"
                                                              : "● API key (keychain) · streaming langsung");
             break;
         case AiMode::Cli: {
             wxString exe = toolchains::Find(ProviderCli(p));
-            m_status->SetLabel(exe.empty() ? wxString("⚠ ") + ProviderCli(p) + " tidak ditemukan — klik Login"
+            m_status->SetLabelText(exe.empty() ? wxString("⚠ ") + ProviderCli(p) + " tidak ditemukan — klik Login"
                                            : "● Akun via CLI resmi · " + exe);
             break;
         }
         case AiMode::None:
-            m_status->SetLabel("○ Belum login — klik Login…");
+            m_status->SetLabelText("○ Belum login — klik Login…");
             break;
     }
-    m_status->SetToolTip(m_status->GetLabel());
+    m_status->SetToolTip(m_status->GetLabelText());
 }
 
 void AiPanel::SetBusy(bool busy) {
@@ -227,7 +228,7 @@ void AiPanel::SetBusy(bool busy) {
     m_stop->Enable(busy);
     m_new->Enable(!busy);
     m_provider->Enable(!busy);
-    if (busy) m_status->SetLabel("● Menjawab…");
+    if (busy) m_status->SetLabelText("● Menjawab…");
     else RefreshStatus();
 }
 

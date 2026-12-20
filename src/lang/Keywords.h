@@ -21,4 +21,8 @@ extern const char* const pgTypes;
 extern const char* const pgFunctions;
 extern const char* const yamlWords;
 extern const char* const jsonWords;
+extern const char* const dartPrimary;
+extern const char* const dartSecondary;
+extern const char* const dartTertiary;
+extern const char* const dartTypes;
 }

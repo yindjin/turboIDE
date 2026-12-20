@@ -19,6 +19,7 @@ struct ProjectSettings {
     SqlConn mysql{"127.0.0.1", "3306", "", ""};
     SqlConn pg{"127.0.0.1", "5432", "", ""};
     int phpPort = 8000;
+    wxString flutterDevice;  // kosong = desktop OS ini (macos / windows / linux)
 
     static ProjectSettings Load(const wxString& dir);
     void Save() const;

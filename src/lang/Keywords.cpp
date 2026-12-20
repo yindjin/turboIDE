@@ -108,4 +108,23 @@ const char* const yamlWords = "true false yes no on off null True False TRUE FAL
 
 const char* const jsonWords = "true false null";
 
+// Dart 3 / Flutter (lexer Dart Lexilla: primary, secondary, tertiary, type).
+const char* const dartPrimary =
+    "abstract as assert async await base break case catch class const continue covariant default deferred do "
+    "else enum export extends extension external factory final finally for if implements import in interface "
+    "is late library mixin new on operator part required rethrow return sealed static switch throw try "
+    "typedef var when while with yield";
+
+const char* const dartSecondary = "get set show hide of sync type augment";
+
+const char* const dartTertiary = "true false null this super";
+
+const char* const dartTypes =
+    "void dynamic int double num bool String List Map Set Iterable Future FutureOr Stream Object Never Null "
+    "Function Record Symbol Type Uri Duration DateTime StringBuffer Exception Error Widget StatelessWidget "
+    "StatefulWidget State BuildContext MaterialApp CupertinoApp Scaffold AppBar Text TextStyle Column Row "
+    "Stack Container Center Padding EdgeInsets SizedBox Expanded Flexible ListView GridView ElevatedButton "
+    "TextButton OutlinedButton IconButton Icon Icons Colors Color Theme ThemeData Navigator MaterialPageRoute "
+    "Key GlobalKey ValueKey TextEditingController FutureBuilder StreamBuilder ChangeNotifier";
+
 }  // namespace kw

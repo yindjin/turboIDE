@@ -1,4 +1,5 @@
 #pragma once
+#include <wx/timer.h>
 #include <wx/window.h>
 
 #include <functional>
@@ -12,7 +13,9 @@ public:
 
     explicit StatusBar(wxWindow* parent);
     void SetText(Field f, const wxString& text);
+    // Pesan ok/error hilang sendiri setelah 10 detik; ToneBusy bertahan sampai diganti.
     void SetMessage(const wxString& text, Tone tone = ToneNormal);
+    void ClearTransient();  // hapus pesan kecuali yang sedang "busy"
     void ApplyTheme();
 
     std::function<void(Field, const wxPoint& screenPos)> onClick;
@@ -26,5 +29,6 @@ private:
     wxString m_text[FieldCount];
     wxRect m_rect[FieldCount];
     Tone m_tone = ToneNormal;
+    wxTimer m_clear;
     int m_hover = -1;
 };

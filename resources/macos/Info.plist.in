@@ -27,7 +27,7 @@
             <array>
                 <string>java</string><string>py</string><string>php</string><string>sql</string>
                 <string>html</string><string>htm</string><string>js</string><string>mjs</string>
-                <string>rs</string><string>yaml</string><string>yml</string><string>json</string>
+                <string>rs</string><string>dart</string><string>yaml</string><string>yml</string><string>json</string>
                 <string>txt</string><string>md</string>
             </array>
         </dict>

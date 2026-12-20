@@ -170,7 +170,7 @@ endif()
 file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/dist" TURBO_DIST_DIR)
 file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/resources/THIRD_PARTY_NOTICES.txt" TURBO_NOTICES)
 set(TURBO_ISS_ASSOC "")
-foreach(ext java py pyw php html htm js mjs cjs rs sql yaml yml json jsonc txt md)
+foreach(ext java py pyw php html htm js mjs cjs rs dart sql yaml yml json jsonc txt md)
   string(APPEND TURBO_ISS_ASSOC
     "Root: HKA; Subkey: \"Software\\Classes\\Applications\\{#AppExe}\\SupportedTypes\"; ValueType: string; ValueName: \".${ext}\"; ValueData: \"\"; Tasks: openwith\n"
     "Root: HKA; Subkey: \"Software\\Classes\\.${ext}\\OpenWithList\\{#AppExe}\"; Flags: uninsdeletekey; Tasks: openwith\n")

@@ -2,6 +2,7 @@
 #include "theme/Theme.h"
 #include "util/Config.h"
 #include "util/Paths.h"
+#include "util/Utf8Locale.h"
 
 #include <wx/app.h>
 #include <wx/crt.h>
@@ -80,6 +81,7 @@ void SetAppExitCode(int code) { g_exitCode = code; }
 class TurboApp : public wxApp {
 public:
     bool OnInit() override {
+        EnsureUtf8Locale();  // setelah GTK init (yang memanggil setlocale sendiri)
         SetAppName("turboIDE");
         SetAppDisplayName("turboIDE");
         SetVendorName("turboIDE");

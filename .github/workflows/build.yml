@@ -88,11 +88,17 @@ jobs:
 
       - name: RAM gate (macOS)
         if: runner.os == 'macOS'
-        run: ${{ matrix.exe }} --selftest-memory=${{ matrix.ram }} tests/UnitTests.cpp
+        run: |
+          rc=0; out=$(${{ matrix.exe }} --selftest-memory=${{ matrix.ram }} tests/UnitTests.cpp) || rc=$?
+          echo "$out"; echo "::notice title=RAM macOS::$out"; exit $rc
 
+      # Belum dikalibrasi di Linux: angka terukur tampil sebagai annotation, tidak memblokir rilis.
       - name: RAM gate (Linux, Xvfb)
         if: runner.os == 'Linux'
-        run: xvfb-run -a ${{ matrix.exe }} --selftest-memory=${{ matrix.ram }} tests/UnitTests.cpp
+        continue-on-error: true
+        run: |
+          rc=0; out=$(xvfb-run -a ${{ matrix.exe }} --selftest-memory=${{ matrix.ram }} tests/UnitTests.cpp) || rc=$?
+          echo "$out"; echo "::notice title=RAM Linux::$out"; exit $rc
 
       - name: RAM gate (Windows)
         if: runner.os == 'Windows'

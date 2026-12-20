@@ -31,6 +31,7 @@ void MainFrame::DoBuild(BuildAction action) {
         m_status->SetMessage("Tidak ada file yang aktif.", StatusBar::ToneError);
         return;
     }
+    m_status->ClearTransient();  // setiap aksi baru mengganti pesan sebelumnya
     const bool fileless = IsSql(d->lang) || d->lang == LangId::JSON || d->lang == LangId::YAML;
     if ((d->modified && !d->path.empty()) || (d->path.empty() && !fileless)) {
         if (!Save(d, false)) return;  // seperti Dev-C++: simpan otomatis sebelum compile
@@ -76,8 +77,10 @@ void MainFrame::DoBuild(BuildAction action) {
         return;
     }
     if (!plan.openUrl.empty()) {
-        wxLaunchDefaultBrowser(plan.openUrl);
-        m_output->Info("Dibuka di browser: " + plan.openUrl, kOutInfo);
+        const bool ok = wxLaunchDefaultBrowser(plan.openUrl);
+        m_output->Info((ok ? "Dibuka di browser: " : "Gagal membuka browser: ") + plan.openUrl, ok ? kOutOk : kOutFail);
+        m_status->SetMessage(ok ? "✔ Dibuka di browser: " + d->Name() : wxString("✘ Gagal membuka browser"),
+                             ok ? StatusBar::ToneOk : StatusBar::ToneError);
         return;
     }
     if (plan.checkJson || plan.checkYaml) {

@@ -88,6 +88,8 @@ bool SnapshotWindow(wxWindow* w, const wxString& pngPath) {
 
 void FlattenWindowLayers(wxWindow*) {}
 
+bool ChooseFilesOrFolders(wxWindow*, const wxString&, const wxString&, wxArrayString*) { return false; }
+
 #endif  // !__WXOSX__
 
 bool OpenTerminalWith(const wxString& command, const wxString& cwd, wxString* err) {

@@ -89,6 +89,21 @@ const std::vector<StyleMap> kJsonStyles = {
     {wxSTC_JSON_OPERATOR, T::Operator}, {wxSTC_JSON_URI, T::String}, {wxSTC_JSON_COMPACTIRI, T::String},
     {wxSTC_JSON_KEYWORD, T::Constant}, {wxSTC_JSON_LDKEYWORD, T::Keyword}, {wxSTC_JSON_ERROR, T::Error}};
 
+// Dart / Flutter: lexer Dart Lexilla.
+const std::vector<StyleMap> kDartStyles = {
+    {wxSTC_DART_COMMENTLINE, T::Comment}, {wxSTC_DART_COMMENTLINEDOC, T::Comment},
+    {wxSTC_DART_COMMENTBLOCK, T::Comment}, {wxSTC_DART_COMMENTBLOCKDOC, T::Comment},
+    {wxSTC_DART_STRING_SQ, T::String}, {wxSTC_DART_STRING_DQ, T::String},
+    {wxSTC_DART_TRIPLE_STRING_SQ, T::String}, {wxSTC_DART_TRIPLE_STRING_DQ, T::String},
+    {wxSTC_DART_RAWSTRING_SQ, T::String}, {wxSTC_DART_RAWSTRING_DQ, T::String},
+    {wxSTC_DART_TRIPLE_RAWSTRING_SQ, T::String}, {wxSTC_DART_TRIPLE_RAWSTRING_DQ, T::String},
+    {wxSTC_DART_ESCAPECHAR, T::Escape}, {wxSTC_DART_IDENTIFIER_STRING, T::Variable},
+    {wxSTC_DART_OPERATOR, T::Operator}, {wxSTC_DART_OPERATOR_STRING, T::Escape},
+    {wxSTC_DART_SYMBOL_IDENTIFIER, T::Constant}, {wxSTC_DART_SYMBOL_OPERATOR, T::Constant},
+    {wxSTC_DART_NUMBER, T::Number}, {wxSTC_DART_KEY, T::Property}, {wxSTC_DART_METADATA, T::Annotation},
+    {wxSTC_DART_KW_PRIMARY, T::Keyword}, {wxSTC_DART_KW_SECONDARY, T::Keyword},
+    {wxSTC_DART_KW_TERTIARY, T::Constant}, {wxSTC_DART_KW_TYPE, T::Type}, {wxSTC_DART_STRINGEOL, T::Error}};
+
 const std::vector<int> kCppComment = {wxSTC_C_COMMENT, wxSTC_C_COMMENTLINE, wxSTC_C_COMMENTDOC,
                                       wxSTC_C_COMMENTLINEDOC, wxSTC_C_COMMENTDOCKEYWORD,
                                       wxSTC_C_COMMENTDOCKEYWORDERROR, wxSTC_C_TASKMARKER};
@@ -141,6 +156,14 @@ std::vector<LangDef> BuildTable() {
                  {wxSTC_RUST_STRING, wxSTC_RUST_STRINGR, wxSTC_RUST_CHARACTER, wxSTC_RUST_BYTESTRING,
                   wxSTC_RUST_BYTESTRINGR, wxSTC_RUST_BYTECHARACTER},
                  {wxSTC_RUST_OPERATOR}});
+    v.push_back({LangId::Dart, "Dart / Flutter", "dart", wxSTC_LEX_DART, IndentFamily::Brace, 2, "//", "/*", "*/",
+                 {kw::dartPrimary, kw::dartSecondary, kw::dartTertiary, kw::dartTypes}, {{"fold", "1"}}, kDartStyles,
+                 {wxSTC_DART_COMMENTLINE, wxSTC_DART_COMMENTLINEDOC, wxSTC_DART_COMMENTBLOCK, wxSTC_DART_COMMENTBLOCKDOC},
+                 {wxSTC_DART_STRING_SQ, wxSTC_DART_STRING_DQ, wxSTC_DART_TRIPLE_STRING_SQ, wxSTC_DART_TRIPLE_STRING_DQ,
+                  wxSTC_DART_RAWSTRING_SQ, wxSTC_DART_RAWSTRING_DQ, wxSTC_DART_TRIPLE_RAWSTRING_SQ,
+                  wxSTC_DART_TRIPLE_RAWSTRING_DQ, wxSTC_DART_ESCAPECHAR, wxSTC_DART_IDENTIFIER_STRING,
+                  wxSTC_DART_OPERATOR_STRING, wxSTC_DART_STRINGEOL},
+                 {wxSTC_DART_OPERATOR}});
     v.push_back({LangId::MySQL, "MySQL", "mysql", wxSTC_LEX_MYSQL, IndentFamily::Sql, 4, "-- ", "/*", "*/",
                  {kw::mysqlMajor, kw::mysqlKeywords, kw::mysqlTypes, kw::mysqlFunctions},
                  {{"fold", "1"}, {"fold.compact", "0"}, {"fold.comment", "1"}},

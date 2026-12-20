@@ -6,5 +6,5 @@ Comment=IDE native yang ringan: tulis, compile, jalan
 Exec=turboIDE %F
 Terminal=false
 Categories=Development;IDE;TextEditor;
-MimeType=text/plain;text/x-java;text/x-python;application/x-php;application/sql;text/html;application/javascript;text/rust;application/x-yaml;application/json;
+MimeType=text/plain;text/x-java;text/x-python;application/x-php;application/sql;text/html;application/javascript;text/rust;text/x-dart;application/x-yaml;application/json;
 StartupNotify=true

@@ -70,7 +70,11 @@ private:
 #endif
         const std::pair<wxString, wxString> rows[] = {
             {wxString(mod) + "N", "File baru"},
+#ifdef __WXOSX__
+            {wxString(mod) + "O", "Buka file atau folder"},
+#else
             {wxString(mod) + "O", "Buka file"},
+#endif
             {wxString(mod) + (wxString(mod) == "⌘" ? "⇧O" : "Shift+O"), "Buka folder proyek"},
             {run, "Compile  ·  Run  ·  Compile & Run"},
             {wxString(mod) + (wxString(mod) == "⌘" ? "⇧A" : "Shift+A"), "AI Agent Box"},
@@ -174,7 +178,11 @@ MainFrame::~MainFrame() {
 void MainFrame::BuildMenus() {
     auto* file = new wxMenu;
     file->Append(wxID_NEW, "&New\tCtrl+N");
+#ifdef __WXOSX__
+    file->Append(wxID_OPEN, "&Open… (file / folder)\tCtrl+O");
+#else
     file->Append(wxID_OPEN, "&Open File…\tCtrl+O");
+#endif
     file->Append(ID_OPEN_FOLDER, "Open &Folder…\tCtrl+Shift+O");
     m_recentMenu = new wxMenu;
     file->AppendSubMenu(m_recentMenu, "Open &Recent");
@@ -237,6 +245,7 @@ void MainFrame::BuildMenus() {
     java->AppendRadioItem(ID_JAVA_GRADLE, "Gradle (build.gradle)");
     java->AppendRadioItem(ID_JAVA_MAVEN, "Maven (pom.xml)");
     run->AppendSubMenu(java, "&Java Build Tool");
+    run->Append(ID_FLUTTER_DEVICE, "&Flutter Device…");
     run->Append(ID_SQL_CONN, "Koneksi &Database…");
 
     auto* ai = new wxMenu;
@@ -374,10 +383,15 @@ void MainFrame::BindEvents() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { NewDocument(); }, wxID_NEW);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         wxString dir = Active() && !Active()->path.empty() ? wxFileName(Active()->path).GetPath() : m_projectDir;
+        wxArrayString paths;
+        // macOS: satu dialog untuk file maupun folder (folder → dibuka sebagai proyek).
+        if (platform::ChooseFilesOrFolders(this, "Pilih file atau folder proyek", dir, &paths)) {
+            if (!paths.empty()) OpenFiles(paths);
+            return;
+        }
         wxFileDialog fd(this, "Buka file", dir, wxEmptyString, wxFileSelectorDefaultWildcardStr,
                         wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
         if (fd.ShowModal() != wxID_OK) return;
-        wxArrayString paths;
         fd.GetPaths(paths);
         OpenFiles(paths);
     }, wxID_OPEN);
@@ -462,6 +476,18 @@ void MainFrame::BindEvents() {
     Bind(wxEVT_MENU, [this](wxCommandEvent& e) { SetJavaTool(static_cast<JavaTool>(e.GetId() - ID_JAVA_AUTO)); },
          ID_JAVA_AUTO, ID_JAVA_MAVEN);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+        wxTextEntryDialog dlg(this,
+                              "Device untuk 'flutter run' di proyek ini.\n"
+                              "Kosong = desktop OS ini. Contoh: macos, windows, linux, chrome,\n"
+                              "atau id emulator/HP dari perintah 'flutter devices'.",
+                              "Flutter Device", m_ps.flutterDevice);
+        if (dlg.ShowModal() != wxID_OK) return;
+        m_ps.flutterDevice = dlg.GetValue().Strip(wxString::both);
+        m_ps.Save();
+        m_status->SetMessage("Flutter device: " + (m_ps.flutterDevice.empty() ? wxString("(desktop OS ini)") : m_ps.flutterDevice),
+                             StatusBar::ToneOk);
+    }, ID_FLUTTER_DEVICE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         LangId focus = Active() && IsSql(Active()->lang) ? Active()->lang : m_ps.sqlDefault;
         if (ShowSqlDialog(this, &m_ps, focus)) m_editor->sqlFallback = m_ps.sqlDefault;
     }, ID_SQL_CONN);
@@ -480,7 +506,7 @@ void MainFrame::BindEvents() {
         info.SetName("turboIDE");
         info.SetVersion(TURBO_VERSION);
         info.SetDescription("IDE native yang ringan: tulis, compile, jalan.\n"
-                            "Java · Python · PHP · MySQL · PostgreSQL · HTML · JS · Rust · YAML · JSON");
+                            "Java · Python · PHP · MySQL · PostgreSQL · HTML · JS · Rust · Dart/Flutter · YAML · JSON");
         info.SetCopyright("Komponen pihak ketiga: lihat THIRD_PARTY_NOTICES.txt");
         wxAboutBox(info, this);
     }, wxID_ABOUT);
@@ -735,6 +761,7 @@ bool MainFrame::OpenFile(const wxString& pathIn, int line, int col) {
     ShowEditorOrWelcome();
     UpdateTitle();
     UpdateStatus();
+    m_status->ClearTransient();
     if (p->large) m_status->SetMessage("File besar: highlight & folding dimatikan supaya tetap ringan.");
     if (m_ai) m_ai->UpdateAttachLabels();
     m_editor->SetFocus();
@@ -778,6 +805,7 @@ void MainFrame::Activate(int idx) {
     ShowEditorOrWelcome();
     UpdateTitle();
     UpdateStatus();
+    m_status->ClearTransient();  // pesan lama (mis. "Tidak ada file yang aktif") tak relevan lagi
     if (m_ai) m_ai->UpdateAttachLabels();
     m_editor->SetFocus();
 }

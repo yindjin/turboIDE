@@ -24,6 +24,22 @@ void RevealInFileManager(const wxString& path) {
     }
 }
 
+bool ChooseFilesOrFolders(wxWindow*, const wxString& message, const wxString& startDir, wxArrayString* out) {
+    @autoreleasepool {
+        NSOpenPanel* panel = [NSOpenPanel openPanel];
+        panel.canChooseFiles = YES;
+        panel.canChooseDirectories = YES;
+        panel.allowsMultipleSelection = YES;
+        panel.message = [NSString stringWithUTF8String:message.utf8_str()];
+        if (!startDir.empty())
+            panel.directoryURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:startDir.utf8_str()]];
+        out->Clear();
+        if ([panel runModal] == NSModalResponseOK)
+            for (NSURL* url in panel.URLs) out->Add(wxString::FromUTF8(url.path.UTF8String));
+        return true;
+    }
+}
+
 bool SnapshotWindow(wxWindow* w, const wxString& pngPath) {
     @autoreleasepool {
         NSView* view = (NSView*)w->GetHandle();

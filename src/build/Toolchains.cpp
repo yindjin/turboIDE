@@ -37,6 +37,8 @@ const std::vector<Tool>& Known() {
         {"node", "Node.js", "Node.js"},
         {"cargo", "Cargo (Rust)", "Rust via rustup"},
         {"rustc", "rustc (Rust)", "Rust via rustup"},
+        {"flutter", "Flutter SDK", "Flutter SDK (flutter.dev)"},
+        {"dart", "Dart SDK", "Dart SDK (dart.dev) — sudah termasuk di Flutter SDK"},
         {"mysql", "MySQL client", "MySQL/MariaDB client"},
         {"psql", "PostgreSQL client (psql)", "PostgreSQL client"},
         {"claude", "Claude Code CLI", "npm install -g @anthropic-ai/claude-code"},

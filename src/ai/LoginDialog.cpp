@@ -4,6 +4,7 @@
 #include "ai/CliBackend.h"
 #include "build/Toolchains.h"
 #include "util/Platform.h"
+#include "ui/Label.h"
 #include "util/Secrets.h"
 
 #include <wx/button.h>
@@ -50,7 +51,7 @@ public:
 
         auto* apiBox = new wxStaticBoxSizer(wxVERTICAL, this, "API key (bayar per pemakaian)");
         apiBox->Add(new wxStaticText(apiBox->GetStaticBox(), wxID_ANY,
-                                     wxString(KeyHint(p)) + " Key disimpan di keychain OS."),
+                                     NoMnemonic(wxString(KeyHint(p)) + " Key disimpan di keychain OS.")),
                     0, wxALL, gap / 2);
         auto* row = new wxBoxSizer(wxHORIZONTAL);
         m_key = new wxTextCtrl(apiBox->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
@@ -66,11 +67,11 @@ public:
 
         const wxString cli = ProviderCli(p);
         const wxString exe = toolchains::Find(cli);
-        auto* cliBox = new wxStaticBoxSizer(wxVERTICAL, this, "Akun langganan via CLI resmi (" + cli + ")");
-        cliBox->Add(new wxStaticText(cliBox->GetStaticBox(), wxID_ANY, CliHint(p)), 0, wxALL, gap / 2);
+        auto* cliBox = new wxStaticBoxSizer(wxVERTICAL, this, NoMnemonic("Akun langganan via CLI resmi (" + cli + ")"));
+        cliBox->Add(new wxStaticText(cliBox->GetStaticBox(), wxID_ANY, NoMnemonic(CliHint(p))), 0, wxALL, gap / 2);
         cliBox->Add(new wxStaticText(cliBox->GetStaticBox(), wxID_ANY,
-                                     exe.empty() ? "Belum terpasang. Install: " + toolchains::InstallHint(cli)
-                                                 : "Terdeteksi: " + exe),
+                                     NoMnemonic(exe.empty() ? "Belum terpasang. Install: " + toolchains::InstallHint(cli)
+                                                            : "Terdeteksi: " + exe)),
                     0, wxALL, gap / 2);
         auto* row2 = new wxBoxSizer(wxHORIZONTAL);
         auto* term = new wxButton(cliBox->GetStaticBox(), wxID_ANY, "Buka terminal untuk login");
@@ -81,7 +82,7 @@ public:
         row2->Add(useCli, 0);
         cliBox->Add(row2, 0, wxALL, gap / 2);
         cliBox->Add(new wxStaticText(cliBox->GetStaticBox(), wxID_ANY,
-                                     "turboIDE tidak pernah menyentuh token akun — login & logout dikerjakan CLI-nya."),
+                                     NoMnemonic("turboIDE tidak pernah menyentuh token akun — login & logout dikerjakan CLI-nya.")),
                     0, wxALL, gap / 2);
         top->Add(cliBox, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
 
@@ -90,7 +91,7 @@ public:
         auto* bottom = new wxBoxSizer(wxHORIZONTAL);
         auto* logout = new wxButton(this, wxID_ANY, "Logout");
         logout->Enable(mode != AiMode::None);
-        bottom->Add(new wxStaticText(this, wxID_ANY, "Mode aktif: " + now), 1, wxALIGN_CENTER_VERTICAL);
+        bottom->Add(new wxStaticText(this, wxID_ANY, NoMnemonic("Mode aktif: " + now)), 1, wxALIGN_CENTER_VERTICAL);
         bottom->Add(logout, 0, wxRIGHT, gap);
         bottom->Add(new wxButton(this, wxID_CANCEL, "Tutup"), 0);
         top->Add(bottom, 0, wxEXPAND | wxALL, gap);
@@ -120,12 +121,12 @@ private:
     void ValidateKey() {
         wxString key = m_key->GetValue().Strip(wxString::both);
         if (key.empty()) return;
-        m_apiStatus->SetLabel("Memvalidasi…");
+        m_apiStatus->SetLabelText("Memvalidasi…");
         std::weak_ptr<bool> alive = m_alive;
         ApiBackend::ListModels(m_p, key, [this, alive, key](bool ok, const std::vector<wxString>& models, const wxString& err) {
             if (alive.expired() || !*alive.lock()) return;
             if (!ok) {
-                m_apiStatus->SetLabel("✗ " + err);
+                m_apiStatus->SetLabelText("✗ " + err);
                 Layout();
                 Fit();
                 return;

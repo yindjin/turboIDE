@@ -4,6 +4,7 @@
 #include "theme/Theme.h"
 #include "util/Config.h"
 #include "util/Secrets.h"
+#include "ui/Label.h"
 
 #include <wx/button.h>
 #include <wx/dialog.h>
@@ -47,7 +48,7 @@ SettingsResult ShowSettingsDialog(wxWindow* parent) {
     grid->AddGrowableCol(1);
     std::vector<std::pair<wxString, wxTextCtrl*>> fields;
     for (const toolchains::Tool& t : toolchains::Known()) {
-        grid->Add(new wxStaticText(tools, wxID_ANY, t.label), 0, wxALIGN_CENTER_VERTICAL);
+        grid->Add(new wxStaticText(tools, wxID_ANY, NoMnemonic(t.label)), 0, wxALIGN_CENTER_VERTICAL);
         auto* tc = new wxTextCtrl(tools, wxID_ANY, toolchains::Override(t.key));
         wxString found = toolchains::Find(t.key);
         tc->SetHint(found.empty() ? wxString("tidak ditemukan — isi path manual") : found);
@@ -63,7 +64,7 @@ SettingsResult ShowSettingsDialog(wxWindow* parent) {
     }
     auto* toolsSizer = new wxBoxSizer(wxVERTICAL);
     toolsSizer->Add(new wxStaticText(tools, wxID_ANY,
-                                     "Kosongkan untuk deteksi otomatis dari PATH. Abu-abu = path yang terdeteksi."),
+                                     NoMnemonic("Kosongkan untuk deteksi otomatis dari PATH. Abu-abu = path yang terdeteksi.")),
                     0, wxALL, gap);
     toolsSizer->Add(grid, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, gap);
     tools->SetSizer(toolsSizer);
@@ -110,7 +111,7 @@ ConnFields AddConnPage(wxNotebook* book, ProjectSettings* ps, LangId dialect, bo
     wxString pw;
     secrets::Load(ps->SecretService(dialect), &pw);
     auto row = [&](const wxString& label, const wxString& value, long style = 0) {
-        g->Add(new wxStaticText(p, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+        g->Add(new wxStaticText(p, wxID_ANY, NoMnemonic(label)), 0, wxALIGN_CENTER_VERTICAL);
         auto* t = new wxTextCtrl(p, wxID_ANY, value, wxDefaultPosition, wxDefaultSize, style);
         g->Add(t, 1, wxEXPAND);
         return t;
@@ -157,11 +158,11 @@ bool ShowSqlDialog(wxWindow* parent, ProjectSettings* ps, LangId focus) {
                         ? wxString("Password disimpan di keychain OS, tidak pernah ditulis ke file konfigurasi.")
                         : "Keychain tidak tersedia (" + why + "): password tidak bisa disimpan.";
     auto* top = new wxBoxSizer(wxVERTICAL);
-    top->Add(new wxStaticText(&dlg, wxID_ANY, ps->dir.empty() ? wxString("Proyek: (tanpa folder)") : "Proyek: " + ps->dir),
+    top->Add(new wxStaticText(&dlg, wxID_ANY, NoMnemonic(ps->dir.empty() ? wxString("Proyek: (tanpa folder)") : "Proyek: " + ps->dir)),
              0, wxALL, gap);
     top->Add(book, 1, wxEXPAND | wxLEFT | wxRIGHT, gap);
     top->Add(def, 0, wxEXPAND | wxALL, gap);
-    top->Add(new wxStaticText(&dlg, wxID_ANY, note), 0, wxLEFT | wxRIGHT, gap);
+    top->Add(new wxStaticText(&dlg, wxID_ANY, NoMnemonic(note)), 0, wxLEFT | wxRIGHT, gap);
     top->Add(dlg.CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, gap);
     dlg.SetSizer(top);
     dlg.SetSize(dlg.FromDIP(wxSize(520, 460)));

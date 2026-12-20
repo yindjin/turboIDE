@@ -66,6 +66,8 @@ Uji unit: `cmake -S . -B build -DTURBO_TESTS=ON && cmake --build build && ctest 
 - **Editor**: satu kontrol Scintilla untuk semua tab (tab = dokumen), auto-indent & re-indent per bahasa,
   deteksi gaya indent file, indent guide, pencocokan kurung, folding, komentar (Ctrl+/), cari & ganti,
   go to line, UTF-8/UTF-16/Latin-1 + LF/CRLF, buka ulang sesi terakhir (tab dibaca dari disk saat diklik).
+- **Buka**: di macOS, ⌘O bisa memilih file maupun folder proyek; di Windows/Linux folder dibuka lewat
+  *File › Open Folder…* (Ctrl+Shift+O).
 - **Tema**: Dark (Catppuccin Mocha) dan White (aksen Latte di atas putih), ganti instan (Ctrl+Alt+T).
 - **Compile & run** memakai toolchain yang sudah terpasang; output streaming + input stdin; klik baris error
   untuk lompat ke file:baris.
@@ -81,6 +83,7 @@ Uji unit: `cmake -S . -B build -DTURBO_TESTS=ON && cmake --build build && ctest 
 | JavaScript | 2 | `node --check` | `node file` |
 | HTML | 2 | — | buka di browser default |
 | Rust | 4 | `cargo build` / `rustc --edition 2024` | `cargo run` / binary |
+| Dart / Flutter | 2 | `flutter analyze` / `dart analyze` | `flutter run -d <device>` / `dart run` |
 | MySQL | 4 | — | `mysql --table` (stdin), Ctrl+Enter = seleksi |
 | PostgreSQL | 4 | — | `psql -v ON_ERROR_STOP=1 -f -`, Ctrl+Enter = seleksi |
 | YAML | 2 | cek indentasi (tab dilarang) | sama |
@@ -95,6 +98,11 @@ Uji unit: `cmake -S . -B build -DTURBO_TESTS=ON && cmake --build build && ctest 
 | Maven | `pom.xml`, pakai `mvnw` bila ada | `mvn -B compile` | `mvn -q compile exec:java -Dexec.mainClass=<class file aktif>` |
 | Ant | `build.xml` | target `compile`/`build`/default | target `run` |
 | javac | file tunggal | `javac -d <cache> -sourcepath <root package>` | `java -cp <cache> <pkg.Class>` |
+
+**Flutter** dikenali dari `pubspec.yaml` yang memakai `sdk: flutter` (selain itu file `.dart` dijalankan dengan
+`dart run`). Device default = desktop OS ini (`macos` / `windows` / `linux`); ganti per proyek lewat
+*Run › Flutter Device…* (mis. `chrome` atau id dari `flutter devices`). File aktif yang punya `main()` sendiri
+dijalankan sebagai target (`-t`).
 
 `.sql` ditebak dialeknya dari isi (backtick/`AUTO_INCREMENT` → MySQL; `$$`/`SERIAL`/`::` → PostgreSQL),
 bisa diganti lewat status bar. Koneksi database diatur di *Run › Koneksi Database* (password di keychain OS).
