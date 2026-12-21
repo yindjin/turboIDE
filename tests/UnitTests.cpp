@@ -4,6 +4,7 @@
 #include "ai/SseParser.h"
 #include "build/BuildPlan.h"
 #include "build/ErrorParser.h"
+#include "build/SshTunnel.h"
 #include "build/Toolchains.h"
 #include "editor/Document.h"
 #include "editor/FileIO.h"
@@ -173,7 +174,7 @@ static void TestIndentDetect() {
 }
 
 static BuildPlan Plan(BuildAction a, const wxString& path, LangId lang, const ProjectSettings& ps,
-                      const std::string& text = {}) {
+                      const std::string& text = {}, int tunnelPort = 0) {
     static Document doc;
     doc = Document();
     doc.path = path;
@@ -183,6 +184,7 @@ static BuildPlan Plan(BuildAction a, const wxString& path, LangId lang, const Pr
     r.doc = &doc;
     r.ps = &ps;
     r.text = text;
+    r.sqlTunnelPort = tunnelPort;
     return MakeBuildPlan(r);
 }
 
@@ -475,6 +477,102 @@ static void TestAuthStatus() {
 
 static bool Has(const BuildStep& s, const wxString& arg) { return s.argv.Index(arg) != wxNOT_FOUND; }
 
+static void TestSqlSslTunnel() {
+    toolchains::SetOverride("mysql", g_fakeTool);
+    toolchains::SetOverride("psql", g_fakeTool);
+    ProjectSettings ps;  // proyek global; config uji terisolasi (TURBOIDE_CONFIG_DIR)
+    ps.mysql = {"db.internal", "3306", "app", "toko"};
+    ps.mysql.ssl = SslMode::VerifyIdentity;
+    ps.mysql.sslCa = "/k/ca.pem";
+    ps.mysql.sslCert = "/k/client-cert.pem";
+    ps.mysql.sslKey = "/k/client-key.pem";
+    const wxString sql = Make("sql/q.sql", "select 1;\n");
+
+    // Klien MySQL (Oracle): --ssl-mode; database tetap argumen terakhir.
+    toolchains::SetMariaDbClient(g_fakeTool, false);
+    BuildPlan p = Plan(BuildAction::Run, sql, LangId::MySQL, ps, "select 1;");
+    CHECK(p.error.empty() && p.steps.size() == 1);
+    if (p.steps.size() == 1) {
+        const BuildStep& st = p.steps[0];
+        CHECK(Has(st, "--ssl-mode=VERIFY_IDENTITY") && Has(st, "--ssl-ca=/k/ca.pem") &&
+              Has(st, "--ssl-cert=/k/client-cert.pem") && Has(st, "--ssl-key=/k/client-key.pem"));
+        CHECK(!Has(st, "--ssl") && Has(st, "db.internal") && st.argv.Last() == "toko" && p.note.empty());
+    }
+    // Lewat tunnel: 127.0.0.1:<port lokal>, verifikasi nama host turun jadi verifikasi CA (+ catatan).
+    ps.mysql.ssh = true;
+    p = Plan(BuildAction::Run, sql, LangId::MySQL, ps, "select 1;", 54321);
+    CHECK(p.steps.size() == 1 && Has(p.steps[0], "127.0.0.1") && Has(p.steps[0], "54321") &&
+          !Has(p.steps[0], "db.internal") && Has(p.steps[0], "--ssl-mode=VERIFY_CA") && !p.note.empty());
+    ps.mysql.ssh = false;
+    // Klien MariaDB: --ssl + --ssl-verify-server-cert; "Wajib" = tanpa verifikasi.
+    toolchains::SetMariaDbClient(g_fakeTool, true);
+    ps.mysql.ssl = SslMode::VerifyCa;
+    p = Plan(BuildAction::Run, sql, LangId::MySQL, ps, "select 1;");
+    CHECK(p.steps.size() == 1 && Has(p.steps[0], "--ssl") && Has(p.steps[0], "--ssl-verify-server-cert") &&
+          !Has(p.steps[0], "--ssl-mode=VERIFY_CA"));
+    ps.mysql.ssl = SslMode::Required;
+    p = Plan(BuildAction::Run, sql, LangId::MySQL, ps, "select 1;");
+    CHECK(p.steps.size() == 1 && Has(p.steps[0], "--skip-ssl-verify-server-cert"));
+    ps.mysql.ssl = SslMode::VerifyIdentity;  // MariaDB + tunnel: verifikasi dilewati, dengan catatan
+    ps.mysql.ssh = true;
+    p = Plan(BuildAction::Run, sql, LangId::MySQL, ps, "select 1;", 40000);
+    CHECK(p.steps.size() == 1 && Has(p.steps[0], "--skip-ssl-verify-server-cert") && !p.note.empty());
+    ps.mysql.ssh = false;
+    ps.mysql.ssl = SslMode::Off;
+    p = Plan(BuildAction::Run, sql, LangId::MySQL, ps, "select 1;");
+    CHECK(p.steps.size() == 1 && !Has(p.steps[0], "--ssl") && !Has(p.steps[0], "--skip-ssl-verify-server-cert"));
+    // SSH aktif tapi tunnel belum dibuka → jangan sampai tersambung langsung ke host database.
+    ps.mysql.ssh = true;
+    p = Plan(BuildAction::Run, sql, LangId::MySQL, ps, "select 1;");
+    CHECK(p.steps.empty() && !p.error.empty());
+    ps.mysql.ssh = false;
+
+    // PostgreSQL: SSL lewat variabel libpq; lewat tunnel tersambung ke hostaddr 127.0.0.1
+    // tetapi sertifikat tetap dicocokkan dengan nama host asli.
+    ps.pg = {"pg.internal", "5432", "app", "toko"};
+    ps.pg.ssl = SslMode::VerifyIdentity;
+    ps.pg.sslCa = "/k/root.crt";
+    ps.pg.ssh = true;
+    p = Plan(BuildAction::Run, sql, LangId::PostgreSQL, ps, "select 1;", 45678);
+    CHECK(p.steps.size() == 1);
+    if (p.steps.size() == 1) {
+        BuildStep& st = p.steps[0];
+        CHECK(st.env["PGSSLMODE"] == "verify-full" && st.env["PGSSLROOTCERT"] == "/k/root.crt");
+        CHECK(st.env["PGHOSTADDR"] == "127.0.0.1" && Has(st, "pg.internal") && Has(st, "45678"));
+    }
+
+    // Argumen ssh: -L ke port lokal, port/key/user, "--" sebelum host; IPv6 dikurung.
+    TunnelSpec t;
+    t.sshHost = "bastion.example.com";
+    t.sshPort = "2222";
+    t.sshUser = "deploy";
+    t.sshKey = "/k/id_ed25519";
+    t.dbHost = "10.0.0.5";
+    t.dbPort = "3306";
+    wxArrayString a = SshTunnels::Argv("ssh", t, 50001);
+    CHECK(a.Index("-N") != wxNOT_FOUND && a.Index("ExitOnForwardFailure=yes") != wxNOT_FOUND);
+    CHECK(a.Index("127.0.0.1:50001:10.0.0.5:3306") != wxNOT_FOUND && a.Index("2222") != wxNOT_FOUND);
+    CHECK(a.Index("/k/id_ed25519") != wxNOT_FOUND && a.Index("IdentitiesOnly=yes") != wxNOT_FOUND);
+    CHECK(a.Index("deploy") != wxNOT_FOUND && a[a.size() - 2] == "--" && a.Last() == "bastion.example.com");
+    t.dbHost = "::1";
+    t.sshKey.clear();
+    a = SshTunnels::Argv("ssh", t, 50002);
+    CHECK(a.Index("127.0.0.1:50002:[::1]:3306") != wxNOT_FOUND && a.Index("-i") == wxNOT_FOUND);
+    CHECK(t.Label() == "deploy@bastion.example.com:2222 → ::1:3306");
+
+    // Pengaturan baru tersimpan & terbaca kembali.
+    ps.mysql.ssl = SslMode::VerifyCa;
+    ps.mysql.ssh = true;
+    ps.mysql.sshHost = "bastion.example.com";
+    ps.mysql.sshUser = "deploy";
+    ps.mysql.sshKey = "/k/id_ed25519";
+    ps.Save();
+    const ProjectSettings back = ProjectSettings::Load(wxEmptyString);
+    CHECK(back.mysql.ssl == SslMode::VerifyCa && back.mysql.sslCa == "/k/ca.pem" && back.mysql.ssh &&
+          back.mysql.sshHost == "bastion.example.com" && back.mysql.sshPort == "22" && back.mysql.sshKey == "/k/id_ed25519");
+    CHECK(back.pg.ssl == SslMode::VerifyIdentity && back.pg.ssh);
+}
+
 static void TestGitParsers() {
     // git status --porcelain=v1 -z: rename = "R  baru\0lama\0", folder untracked diakhiri "/".
     const std::string st(" M a.txt\0?? dir baru/\0R  baru.txt\0lama.txt\0UU konflik.txt\0 D hapus.txt\0A  tambah.txt\0", 76);
@@ -501,6 +599,26 @@ static void TestGitParsers() {
     CHECK(!br.empty() && br[0].name == "main" && br[0].current && br[0].upstream == "origin/main" && !br[0].remote);
     const std::vector<git::Branch> ro = git::RemoteOnly(br);
     CHECK(ro.size() == 1 && ro[0].name == "origin/lain" && ro[0].remote);
+
+    // git log --graph: baris commit (kolom dipisah \x1f) dan baris grafik saja.
+    const std::string glog = "*\x1f" "a1b2c3d\x1f" "HEAD -> main, origin/main\x1f" "Tambah fitur\x1f" "Budi\x1f" "2 hours ago\n"
+                             "| * \x1f" "e4f5a6b\x1f" "fitur\x1f" "Form login\x1f" "Ani\x1f" "1 hour ago\n"
+                             "|/  \n"
+                             "*\x1f" "0011223\x1f\x1f" "Awal\x1f" "Budi\x1f" "3 days ago\n";
+    const std::vector<git::LogLine> gl = git::ParseGraphLog(glog);
+    CHECK(gl.size() == 4);
+    if (gl.size() == 4) {
+        CHECK(gl[0].graph == "*" && gl[0].hash == "a1b2c3d" && gl[0].refs == "HEAD -> main, origin/main" &&
+              gl[0].subject == "Tambah fitur" && gl[0].author == "Budi" && gl[0].when == "2 hours ago");
+        CHECK(gl[1].graph == "| * " && gl[1].hash == "e4f5a6b" && gl[1].refs == "fitur");
+        CHECK(gl[2].hash.empty() && gl[2].graph == "|/  ");
+        CHECK(gl[3].refs.empty() && gl[3].subject == "Awal");
+    }
+    CHECK(git::PrettyGraph("| * ") == wxString::FromUTF8("\xE2\x94\x82 \xE2\x97\x8F "));
+    const std::vector<git::RefLogLine> rl =
+        git::ParseReflog("a1b2c3d\x1f" "checkout: moving from main to fitur\x1f" "HEAD@{2 hours ago}\n");
+    CHECK(rl.size() == 1 && !rl.empty() && rl[0].hash == "a1b2c3d" &&
+          rl[0].action == "checkout: moving from main to fitur" && rl[0].when == "2 hours ago");
 
     CHECK(git::RepoNameFromUrl("https://github.com/yindjin/turboIDE.git") == "turboIDE");
     CHECK(git::RepoNameFromUrl("git@gitlab.com:grup/sub/proyek.git") == "proyek");
@@ -677,6 +795,21 @@ static void TestGitIntegration() {
     CHECK(cf.size() == 1 && !cf.empty() && cf[0] == "a.txt");
     CHECK(git::FirstConflictLine(a + "/a.txt") == 1);
 
+    // History dari git sungguhan (format yang sama dengan jendela History).
+    std::string hist;
+    git::Query(a, {"log", "--graph", "--all", "-n", "50", "--format=%x1f%h%x1f%D%x1f%s%x1f%an%x1f%ar"}, &hist);
+    bool sawKedua = false, sawMain = false;
+    for (const git::LogLine& l : git::ParseGraphLog(hist)) {
+        sawKedua |= l.subject == "Kedua";
+        sawMain |= l.refs.Contains("main");
+    }
+    CHECK(sawKedua && sawMain);
+    std::string refl;
+    git::Query(a, {"reflog", "-n", "30", "--date=relative", "--format=%h%x1f%gs%x1f%gd"}, &refl);
+    bool sawSwitch = false;
+    for (const git::RefLogLine& l : git::ParseReflog(refl)) sawSwitch |= l.action.StartsWith("checkout: moving from");
+    CHECK(sawSwitch);
+
     for (const char* v : vars) wxUnsetEnv(v);
 }
 
@@ -703,6 +836,7 @@ int main(int argc, char** argv) {
     TestAuthStatus();
     TestGitParsers();
     TestGitIntegration();
+    TestSqlSslTunnel();
     wxFileName::Rmdir(g_tmp, wxPATH_RMDIR_RECURSIVE);
     std::printf("%d lulus, %d gagal\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

@@ -16,6 +16,7 @@ public:
     void AddSeparator();
     void AddStretch();
     void EnableTool(int id, bool enable);
+    wxRect ToolRect(int id) const;  // posisi tombol (mis. untuk menu drop-down di bawahnya)
     void ApplyTheme();
 
 private:

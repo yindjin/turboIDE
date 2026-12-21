@@ -27,10 +27,13 @@ namespace toolchains {
 
 #if defined(__WXOSX__)
 constexpr const char* kGitHint = "xcode-select --install (atau brew install git)";
+constexpr const char* kSshHint = "sudah ada di macOS";
 #elif defined(__WXMSW__)
 constexpr const char* kGitHint = "Git for Windows (git-scm.com), sudah termasuk Git Credential Manager";
+constexpr const char* kSshHint = "Settings › Apps › Optional features › OpenSSH Client";
 #else
 constexpr const char* kGitHint = "paket git (mis. sudo apt install git)";
+constexpr const char* kSshHint = "paket openssh-client";
 #endif
 
 const std::vector<Tool>& Known() {
@@ -53,6 +56,7 @@ const std::vector<Tool>& Known() {
         {"codex", "OpenAI Codex CLI", "npm install -g @openai/codex"},
         {"gemini", "Gemini CLI", "npm install -g @google/gemini-cli"},
         {"git", "Git", kGitHint},
+        {"ssh", "OpenSSH client (SSH tunnel database)", kSshHint},
     };
     return tools;
 }
@@ -71,6 +75,27 @@ void SetOverride(const wxString& key, const wxString& path) {
 }
 
 void Invalidate() { g_cache.clear(); }
+
+namespace {
+std::map<wxString, bool>& MariaCache() {
+    static std::map<wxString, bool> cache;
+    return cache;
+}
+}  // namespace
+
+bool IsMariaDbClient(const wxString& exe) {
+    auto it = MariaCache().find(exe);
+    if (it != MariaCache().end()) return it->second;
+    bool maria = wxFileName(exe).GetName().Lower().Contains("mariadb");
+    if (!maria) {
+        wxArrayString out, err;
+        wxExecute("\"" + exe + "\" --version", out, err, wxEXEC_SYNC | wxEXEC_NOEVENTS | wxEXEC_HIDE_CONSOLE);
+        for (const wxString& l : out) maria |= l.Contains("MariaDB");
+    }
+    return MariaCache()[exe] = maria;
+}
+
+void SetMariaDbClient(const wxString& exe, bool mariadb) { MariaCache()[exe] = mariadb; }
 
 wxString FindExecutable(const wxString& name) {
     if (wxFileName(name).IsAbsolute()) return wxFileName::IsFileExecutable(name) ? name : wxString();

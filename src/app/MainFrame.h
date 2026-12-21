@@ -21,7 +21,9 @@ class EditorView;
 class FlatToolBar;
 class OutputPanel;
 class ProjectTree;
+class GitHistoryFrame;
 class Runner;
+class SshTunnels;
 class StatusBar;
 class TabBar;
 class WelcomePanel;
@@ -110,6 +112,9 @@ private:
     void OnGitPull();
     void OnGitPush();
     void OnGitBranch();
+    void OnGitHistory();
+    void ShowGitToolbarMenu();
+    std::unique_ptr<wxMenu> MakeGitToolbarMenu();
 
     // Find / replace
     void ShowFind(bool replace);
@@ -137,6 +142,8 @@ private:
     ProjectSettings m_ps;
 
     std::unique_ptr<Runner> m_runner;
+    std::unique_ptr<SshTunnels> m_tunnels;  // SSH tunnel database, dipakai ulang selama hidup
+    wxString m_lastTunnel, m_tunnelLabel;   // tunnel yang dipakai run SQL terakhir
     std::unique_ptr<ApiBackend> m_api;
     std::unique_ptr<CliBackend> m_cli;
 
@@ -155,5 +162,6 @@ private:
     bool m_checkingFiles = false;
     bool m_closing = false;
     wxString m_gitRoot;  // repo yang memuat proyek / file aktif ("" = bukan repo)
+    GitHistoryFrame* m_historyWin = nullptr;  // jendela History bila sedang terbuka
     bool m_gitBusy = false;
 };

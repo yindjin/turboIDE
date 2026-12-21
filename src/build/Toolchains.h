@@ -21,5 +21,9 @@ void SetOverride(const wxString& key, const wxString& path);
 void Invalidate();
 wxString InstallHint(const wxString& key);
 wxString FindExecutable(const wxString& name);  // cari nama apa pun di PATH
+// Klien "mysql" bisa milik MySQL atau MariaDB; opsi SSL keduanya berbeda.
+// Dicek sekali lewat `--version`, hasilnya di-cache per executable.
+bool IsMariaDbClient(const wxString& exe);
+void SetMariaDbClient(const wxString& exe, bool mariadb);  // untuk uji
 
 }  // namespace toolchains

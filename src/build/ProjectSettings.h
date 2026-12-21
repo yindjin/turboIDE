@@ -6,8 +6,16 @@
 enum class JavaTool { Auto = 0, Javac, Ant, Gradle, Maven };
 const char* JavaToolName(JavaTool t);
 
+// SSL/TLS ke server database. Verifikasi "CA + nama host" = VERIFY_IDENTITY (MySQL) /
+// verify-full (PostgreSQL).
+enum class SslMode { Off = 0, Required, VerifyCa, VerifyIdentity };
+
 struct SqlConn {
-    wxString host, port, user, database;
+    wxString host, port, user, database;  // dengan SSH tunnel: alamat database dilihat dari server SSH
+    SslMode ssl = SslMode::Off;
+    wxString sslCa, sslCert, sslKey;  // path file; isinya tidak pernah disalin
+    bool ssh = false;
+    wxString sshHost, sshPort = "22", sshUser, sshKey;  // key opsional (tanpa key: agent / password)
     bool Configured() const { return !user.empty(); }
 };
 

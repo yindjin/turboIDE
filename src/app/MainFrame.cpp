@@ -5,6 +5,8 @@
 #include "ai/LoginDialog.h"
 #include "app/Ids.h"
 #include "build/Runner.h"
+#include "build/SshTunnel.h"
+#include "git/GitHistory.h"
 #include "editor/EditorView.h"
 #include "theme/Theme.h"
 #include "ui/Dialogs.h"
@@ -156,6 +158,7 @@ MainFrame::MainFrame(const wxArrayString& files)
     BindEvents();
     BindGitEvents();
     m_runner = std::make_unique<Runner>(m_output);
+    m_tunnels = std::make_unique<SshTunnels>();
     ApplyTheme();
     wxPersistentRegisterAndRestore(this, "MainFrame");
     if (config::Bool("ui/flatten_layers", true)) platform::FlattenWindowLayers(this);
@@ -259,6 +262,7 @@ void MainFrame::BuildMenus() {
     gitMenu->Append(ID_GIT_PUSH, "&Push\tCtrl+Shift+K");
     gitMenu->AppendSeparator();
     gitMenu->Append(ID_GIT_BRANCH, "Switch &Branch…");
+    gitMenu->Append(ID_GIT_HISTORY, "&History…");
 
     auto* ai = new wxMenu;
     ai->Append(ID_TOGGLE_AI, "Buka / Tutup AI Agent Box");
@@ -308,6 +312,8 @@ void MainFrame::BuildToolbar() {
     m_toolbar->AddTool(ID_RUN, Icon::Run, "Run", "Jalankan (" + r + ")", FlatToolBar::RoleSuccess);
     m_toolbar->AddTool(ID_STOP, Icon::Stop, "Stop", "Hentikan proses", FlatToolBar::RoleError);
     m_toolbar->EnableTool(ID_STOP, false);
+    m_toolbar->AddSeparator();
+    m_toolbar->AddTool(ID_GIT_TOOLBAR, Icon::Git, "Git", "Git: commit, pull, push, branch, history");
     m_toolbar->AddStretch();
     m_toolbar->AddTool(ID_THEME, Icon::Theme, "", "Ganti tema Dark / White");
     m_toolbar->AddTool(ID_TOGGLE_AI, Icon::Ai, "AI", "AI Agent Box", FlatToolBar::RoleAccent);
@@ -485,7 +491,10 @@ void MainFrame::BindEvents() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { DoBuild(BuildAction::Compile); }, ID_COMPILE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { DoBuild(BuildAction::Run); }, ID_RUN);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { DoBuild(BuildAction::CompileRun); }, ID_COMPILE_RUN);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_runner->Stop(); }, ID_STOP);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+        m_runner->Stop();
+        m_tunnels->CancelOpening();
+    }, ID_STOP);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_output->Clear(); }, ID_CLEAR_OUTPUT);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { DoBuild(BuildAction::RunSelection); }, ID_RUN_SELECTION);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { DoBuild(BuildAction::Serve); }, ID_SERVE);
@@ -608,6 +617,7 @@ void MainFrame::ApplyTheme() {
     m_editorPane->SetBackgroundColour(t.bg);
     m_toolbar->ApplyTheme();
     m_tabs->ApplyTheme();
+    if (m_historyWin) m_historyWin->ApplyTheme();
     m_status->ApplyTheme();
     m_tree->ApplyTheme();
     m_output->ApplyTheme();

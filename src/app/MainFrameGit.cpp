@@ -10,6 +10,7 @@
 #include "editor/EditorView.h"
 #include "git/Git.h"
 #include "git/GitDialogs.h"
+#include "git/GitHistory.h"
 #include "ui/FlatToolBar.h"
 #include "ui/OutputPanel.h"
 #include "ui/ProjectTree.h"
@@ -17,6 +18,7 @@
 
 #include <wx/button.h>
 #include <wx/filename.h>
+#include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/tokenzr.h>
 #include <wx/textdlg.h>
@@ -31,12 +33,59 @@ void MainFrame::BindGitEvents() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnGitPull(); }, ID_GIT_PULL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnGitPush(); }, ID_GIT_PUSH);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnGitBranch(); }, ID_GIT_BRANCH);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnGitHistory(); }, ID_GIT_HISTORY);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { ShowGitToolbarMenu(); }, ID_GIT_TOOLBAR);
     Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& e) {
         const bool idle = !m_gitBusy && !m_runner->Running();
         if (e.GetId() == ID_GIT_INIT) e.Enable(idle && m_gitRoot.empty());
         else if (e.GetId() == ID_GIT_CLONE) e.Enable(idle);
+        else if (e.GetId() == ID_GIT_HISTORY) e.Enable(!m_gitRoot.empty());  // baca-saja: boleh saat sibuk
         else e.Enable(idle && !m_gitRoot.empty());
-    }, ID_GIT_INIT, ID_GIT_BRANCH);
+    }, ID_GIT_INIT, ID_GIT_HISTORY);
+}
+
+// Tombol Git di toolbar: menu yang sama dengan menu bar, muncul di bawah tombolnya.
+std::unique_ptr<wxMenu> MainFrame::MakeGitToolbarMenu() {
+    auto menu = std::make_unique<wxMenu>();  // shortcut sama dengan menu bar (Ctrl tampil sebagai ⌘ di macOS)
+    menu->Append(ID_GIT_COMMIT, "Commit…\tCtrl+K");
+    menu->Append(ID_GIT_PULL, "Pull\tCtrl+T");
+    menu->Append(ID_GIT_PUSH, "Push\tCtrl+Shift+K");
+    menu->AppendSeparator();
+    menu->Append(ID_GIT_BRANCH, "Switch Branch…");
+    menu->Append(ID_GIT_HISTORY, "History…");
+    menu->AppendSeparator();
+    menu->Append(ID_GIT_INIT, "Create Repository…");
+    menu->Append(ID_GIT_CLONE, "Clone…");
+    return menu;
+}
+
+void MainFrame::ShowGitToolbarMenu() {
+    RefreshGit();
+    std::unique_ptr<wxMenu> menu = MakeGitToolbarMenu();
+    const wxRect r = m_toolbar->ToolRect(ID_GIT_TOOLBAR);
+    m_toolbar->PopupMenu(menu.get(), r.IsEmpty() ? wxDefaultPosition : r.GetBottomLeft());
+}
+
+void MainFrame::OnGitHistory() {
+    RefreshGit();
+    if (m_gitRoot.empty()) {
+        m_status->SetMessage("Folder ini belum repository git.", StatusBar::ToneError);
+        return;
+    }
+    if (m_historyWin) {
+        m_historyWin->Reload();
+        m_historyWin->Raise();
+        return;
+    }
+    m_historyWin = new GitHistoryFrame(this, m_gitRoot, [this](const wxString& file) {
+        OpenFile(file);
+        Raise();
+    });
+    m_historyWin->Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& e) {
+        m_historyWin = nullptr;  // jendela dihancurkan wx setelah ini
+        e.Skip();
+    });
+    m_historyWin->Show();
 }
 
 wxString MainFrame::GitBaseDir() const {
@@ -49,6 +98,7 @@ void MainFrame::RefreshGit() {
     m_gitRoot = git::FindRoot(GitBaseDir());
     const git::Head h = m_gitRoot.empty() ? git::Head() : git::ReadHead(m_gitRoot);
     m_status->SetText(StatusBar::Branch, h.ok ? "⎇ " + h.Label() : wxString());
+    if (m_historyWin) m_historyWin->SetRoot(m_gitRoot);  // proyek berganti → history ikut
 }
 
 bool MainFrame::GitReady(bool needRepo) {
@@ -103,6 +153,7 @@ void MainFrame::RunGit(const wxString& label, std::vector<BuildStep> steps, std:
         m_toolbar->EnableTool(ID_STOP, false);
         RefreshGit();
         if (!m_projectDir.empty()) m_tree->RefreshTree();
+        if (m_historyWin) m_historyWin->Reload();
         CheckExternalChanges();  // pull / pindah branch mengubah file yang sedang terbuka
         m_status->SetMessage(ok ? "✔ Git: " + label + " selesai" : "✘ Git: " + label + " gagal — lihat Output",
                              ok ? StatusBar::ToneOk : StatusBar::ToneError);

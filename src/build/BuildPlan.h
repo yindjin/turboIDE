@@ -16,12 +16,14 @@ struct BuildRequest {
     const ProjectSettings* ps = nullptr;
     std::string text;       // isi dokumen atau seleksi (dipakai SQL/JSON)
     int textStartLine = 0;  // 0-based: baris awal seleksi
+    int sqlTunnelPort = 0;  // SQL lewat SSH tunnel: port lokal yang sudah dibuka MainFrame
 };
 
 struct BuildPlan {
     std::vector<BuildStep> steps;
     wxString error;   // tidak bisa dijalankan: tampilkan ke user
     wxString info;    // pesan biasa (mis. HTML tidak perlu compile)
+    wxString note;    // catatan yang ditampilkan sebelum langkah dijalankan
     wxString openUrl; // cukup buka di browser
     bool needSqlConnection = false;
     bool checkJson = false;

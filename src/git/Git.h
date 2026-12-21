@@ -48,6 +48,19 @@ std::vector<Branch> ParseRefs(const std::string& out);
 // Branch remote yang belum punya pasangan lokal (untuk "checkout --track").
 std::vector<Branch> RemoteOnly(const std::vector<Branch>& all);
 
+// git log --graph --format=%x1f%h%x1f%D%x1f%s%x1f%an%x1f%ar : baris grafik + kolom commit.
+// Baris yang hanya berisi grafik ("|/", "| |") punya hash kosong.
+struct LogLine {
+    wxString graph, hash, refs, subject, author, when;
+};
+std::vector<LogLine> ParseGraphLog(const std::string& out);
+wxString PrettyGraph(const wxString& graph);  // '*' → '●', '|' → '│' (lebar kolom tetap)
+// git reflog --date=relative --format=%h%x1f%gs%x1f%gd : pergerakan HEAD (checkout, commit, reset…)
+struct RefLogLine {
+    wxString hash, action, when;
+};
+std::vector<RefLogLine> ParseReflog(const std::string& out);
+
 wxString RepoNameFromUrl(const wxString& url);  // "https://…/repo.git" → "repo"
 std::vector<wxString> SplitNul(const std::string& out);
 int FirstConflictLine(const wxString& file);  // baris "<<<<<<< " pertama (1-based), 0 bila tak ada

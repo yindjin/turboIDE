@@ -47,6 +47,12 @@ void FlatToolBar::EnableTool(int id, bool enable) {
         }
 }
 
+wxRect FlatToolBar::ToolRect(int id) const {
+    for (const Item& it : m_items)
+        if (it.id == id) return it.rect;
+    return {};
+}
+
 void FlatToolBar::ApplyTheme() {
     const Theme& t = theme::Current();
     for (Item& it : m_items) {

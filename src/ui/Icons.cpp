@@ -26,6 +26,8 @@ const char* Svg(Icon i) {
             return R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z" fill="#C"/></svg>)svg";
         case Icon::File:
             return R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z" fill="none" stroke="#C" stroke-width="1.8" stroke-linejoin="round"/></svg>)svg";
+        case Icon::Git:  // dua cabang: commit utama + branch yang bergabung
+            return R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="7" cy="5.5" r="2.2" fill="none" stroke="#C" stroke-width="1.8"/><circle cx="7" cy="18.5" r="2.2" fill="none" stroke="#C" stroke-width="1.8"/><circle cx="17" cy="8" r="2.2" fill="none" stroke="#C" stroke-width="1.8"/><path d="M7 7.7v8.6M17 10.2c0 3.5-4 4.3-9.2 6.8" fill="none" stroke="#C" stroke-width="1.8" stroke-linecap="round"/></svg>)svg";
         case Icon::Close:
             return R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="#C" stroke-width="2.2" stroke-linecap="round"/></svg>)svg";
     }

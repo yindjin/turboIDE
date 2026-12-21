@@ -71,6 +71,7 @@ set(TURBO_SOURCES
   src/build/Toolchains.cpp
   src/build/ErrorParser.cpp
   src/build/Runner.cpp
+  src/build/SshTunnel.cpp
   src/build/BuildPlan.cpp
   src/ui/Icons.cpp
   src/ui/TabBar.cpp
@@ -85,6 +86,7 @@ set(TURBO_SOURCES
   src/ai/AuthStatus.cpp
   src/git/Git.cpp
   src/git/GitDialogs.cpp
+  src/git/GitHistory.cpp
   src/ai/ChatView.cpp
   src/ai/AiPanel.cpp
   src/ai/LoginDialog.cpp
@@ -202,7 +204,7 @@ if(TURBO_TESTS)
   enable_testing()
   add_executable(turbo_tests
     tests/UnitTests.cpp
-    src/build/BuildPlan.cpp src/build/ErrorParser.cpp src/build/Toolchains.cpp
+    src/build/BuildPlan.cpp src/build/ErrorParser.cpp src/build/Toolchains.cpp src/build/SshTunnel.cpp
     src/lang/Languages.cpp src/lang/Keywords.cpp
     src/editor/Indent.cpp src/editor/EditorView.cpp src/editor/FileIO.cpp
     src/theme/Theme.cpp src/ai/SseParser.cpp src/ai/AuthStatus.cpp src/git/Git.cpp

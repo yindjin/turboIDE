@@ -5,6 +5,7 @@
 #include "ai/CliBackend.h"
 #include "app/Ids.h"
 #include "build/Runner.h"
+#include "build/SshTunnel.h"
 #include "editor/EditorView.h"
 #include "ui/Dialogs.h"
 #include "ui/FlatToolBar.h"
@@ -22,7 +23,7 @@
 #include <string>
 
 void MainFrame::DoBuild(BuildAction action) {
-    if (m_runner->Running() || m_gitBusy) {
+    if (m_runner->Running() || m_gitBusy || m_tunnels->Opening()) {
         m_status->SetMessage("Masih ada proses berjalan — tekan Stop dulu.", StatusBar::ToneError);
         return;
     }
@@ -53,6 +54,37 @@ void MainFrame::DoBuild(BuildAction action) {
         r.textStartLine = m_editor->LineFromPosition(a);
     } else {
         r.text = m_editor->RawText(0, m_editor->GetLength());
+    }
+
+    // SQL lewat SSH tunnel: buka tunnel dulu (async, bisa menanyakan passphrase), lalu ulangi.
+    m_lastTunnel.clear();
+    if (IsSql(d->lang) && action != BuildAction::Compile && m_ps.Conn(d->lang).Configured() && m_ps.Conn(d->lang).ssh) {
+        const TunnelSpec spec = TunnelSpec::From(m_ps.Conn(d->lang));
+        if (spec.sshHost.empty()) {
+            m_status->SetMessage("Isi server SSH di Run › Koneksi Database.", StatusBar::ToneError);
+            return;
+        }
+        const int port = m_tunnels->ReadyPort(spec);
+        if (port <= 0) {
+            ShowPane(m_output, true);
+            m_output->Clear();
+            m_output->Info("▶ SSH tunnel · " + spec.Label(), kOutInfo);
+            m_status->SetMessage("Membuka SSH tunnel…", StatusBar::ToneBusy);
+            m_toolbar->EnableTool(ID_STOP, true);
+            m_tunnels->Open(spec, [this, action](bool ok, int, const wxString& err) {
+                m_toolbar->EnableTool(ID_STOP, false);
+                if (!ok) {
+                    m_output->Info("✘ SSH tunnel gagal: " + err, kOutFail);
+                    m_status->SetMessage("✘ SSH tunnel gagal — lihat Output", StatusBar::ToneError);
+                    return;
+                }
+                DoBuild(action);  // tunnel siap: lanjutkan run (dipanggil setelah loop timer tunnel)
+            });
+            return;
+        }
+        r.sqlTunnelPort = port;
+        m_lastTunnel = spec.Key();
+        m_tunnelLabel = wxString::Format("↔ lewat SSH tunnel %s (127.0.0.1:%d)", spec.Label(), port);
     }
 
     BuildPlan plan = MakeBuildPlan(r);
@@ -90,6 +122,8 @@ void MainFrame::DoBuild(BuildAction action) {
     m_output->Clear();
     m_editor->ClearErrorMarks();
     m_output->Info("▶ " + plan.label + " — " + d->Name(), kOutInfo);
+    if (!m_lastTunnel.empty()) m_output->Info(m_tunnelLabel, kOutInfo);
+    if (!plan.note.empty()) m_output->Info(plan.note, kOutInfo);
     m_status->SetMessage("Menjalankan " + plan.label + "…", StatusBar::ToneBusy);
     m_toolbar->EnableTool(ID_STOP, true);
     m_runner->Run(std::move(plan.steps), [this](bool ok) { OnBuildFinished(ok); });
@@ -97,6 +131,10 @@ void MainFrame::DoBuild(BuildAction action) {
 
 void MainFrame::OnBuildFinished(bool ok) {
     m_toolbar->EnableTool(ID_STOP, false);
+    if (!ok && !m_lastTunnel.empty()) {  // query gagal lewat tunnel: pesan ssh membantu diagnosis
+        const std::string sshErr = m_tunnels->RecentErrors(m_lastTunnel);
+        if (!sshErr.empty()) m_output->Info("ssh: " + wxString::FromUTF8(sshErr), kOutInfo);
+    }
     CheckExternalChanges();  // program yang dijalankan bisa mengubah file yang sedang terbuka
     int marked = 0;
     if (Document* d = Active()) {
@@ -247,17 +285,28 @@ void MainFrame::StartBuildSelfTest(const wxString& action, const wxString& stdin
     m_selfStdin = stdinText;
     if (m_selfTestLimit == 0) m_selfTestLimit = 100000;  // OnClose tanpa dialog konfirmasi
     m_selfBuildTimer.SetOwner(this);
-    Bind(wxEVT_TIMER, [this](wxTimerEvent& e) {
+    auto started = std::make_shared<bool>(false);
+    Bind(wxEVT_TIMER, [this, started](wxTimerEvent& e) {
         if (&e.GetTimer() != &m_selfBuildTimer) { e.Skip(); return; }
+        if (m_selfBuild.empty()) return;  // sudah selesai
+        if (m_tunnels->Opening()) {  // SQL lewat SSH: tunggu tunnel; run dimulai sendiri setelah siap
+            m_selfBuildTimer.StartOnce(500);
+            return;
+        }
         if (m_runner->Running()) {  // fase 2: kirim stdin ke program yang sedang berjalan
             if (!m_selfStdin.empty()) m_runner->SendInput(m_selfStdin);
             return;
         }
+        if (*started) {  // sudah dijalankan dan tidak ada lagi yang berjalan (mis. tunnel gagal)
+            FinishBuildSelfTest(false);
+            return;
+        }
+        *started = true;
         BuildAction a = m_selfBuild == "compile" ? BuildAction::Compile
                         : m_selfBuild == "compilerun" ? BuildAction::CompileRun
                         : m_selfBuild == "selection" ? BuildAction::RunSelection : BuildAction::Run;
         DoBuild(a);
-        if (m_runner->Running()) m_selfBuildTimer.StartOnce(2500);
+        if (m_runner->Running() || m_tunnels->Opening()) m_selfBuildTimer.StartOnce(2500);
         else FinishBuildSelfTest(m_output->Errors().empty() && !m_lastPlanFailed);
     });
     m_selfBuildTimer.StartOnce(800);

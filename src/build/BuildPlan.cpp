@@ -59,10 +59,26 @@ ProjectSettings ProjectSettings::Load(const wxString& dir) {
     long jt = config::Int(g + "java_tool", 0);
     p.javaTool = static_cast<JavaTool>(jt >= 0 && jt <= 4 ? jt : 0);
     p.sqlDefault = config::Str(g + "sql_default", "mysql") == "pgsql" ? LangId::PostgreSQL : LangId::MySQL;
-    p.mysql = {config::Str(g + "mysql_host", "127.0.0.1"), config::Str(g + "mysql_port", "3306"),
-               config::Str(g + "mysql_user"), config::Str(g + "mysql_db")};
-    p.pg = {config::Str(g + "pg_host", "127.0.0.1"), config::Str(g + "pg_port", "5432"), config::Str(g + "pg_user"),
-            config::Str(g + "pg_db")};
+    auto conn = [&g](const wxString& pre, const wxString& defPort) {
+        SqlConn c;
+        c.host = config::Str(g + pre + "_host", "127.0.0.1");
+        c.port = config::Str(g + pre + "_port", defPort);
+        c.user = config::Str(g + pre + "_user");
+        c.database = config::Str(g + pre + "_db");
+        const long ssl = config::Int(g + pre + "_ssl", 0);
+        c.ssl = static_cast<SslMode>(ssl >= 0 && ssl <= 3 ? ssl : 0);
+        c.sslCa = config::Str(g + pre + "_ssl_ca");
+        c.sslCert = config::Str(g + pre + "_ssl_cert");
+        c.sslKey = config::Str(g + pre + "_ssl_key");
+        c.ssh = config::Bool(g + pre + "_ssh", false);
+        c.sshHost = config::Str(g + pre + "_ssh_host");
+        c.sshPort = config::Str(g + pre + "_ssh_port", "22");
+        c.sshUser = config::Str(g + pre + "_ssh_user");
+        c.sshKey = config::Str(g + pre + "_ssh_key");
+        return c;
+    };
+    p.mysql = conn("mysql", "3306");
+    p.pg = conn("pg", "5432");
     p.phpPort = static_cast<int>(config::Int(g + "php_port", 8000));
     p.flutterDevice = config::Str(g + "flutter_device");
     return p;
@@ -72,14 +88,23 @@ void ProjectSettings::Save() const {
     const wxString g = Group() + "/";
     config::SetInt(g + "java_tool", static_cast<long>(javaTool));
     config::Set(g + "sql_default", sqlDefault == LangId::PostgreSQL ? "pgsql" : "mysql");
-    config::Set(g + "mysql_host", mysql.host);
-    config::Set(g + "mysql_port", mysql.port);
-    config::Set(g + "mysql_user", mysql.user);
-    config::Set(g + "mysql_db", mysql.database);
-    config::Set(g + "pg_host", pg.host);
-    config::Set(g + "pg_port", pg.port);
-    config::Set(g + "pg_user", pg.user);
-    config::Set(g + "pg_db", pg.database);
+    auto conn = [&g](const wxString& pre, const SqlConn& c) {
+        config::Set(g + pre + "_host", c.host);
+        config::Set(g + pre + "_port", c.port);
+        config::Set(g + pre + "_user", c.user);
+        config::Set(g + pre + "_db", c.database);
+        config::SetInt(g + pre + "_ssl", static_cast<long>(c.ssl));
+        config::Set(g + pre + "_ssl_ca", c.sslCa);
+        config::Set(g + pre + "_ssl_cert", c.sslCert);
+        config::Set(g + pre + "_ssl_key", c.sslKey);
+        config::SetBool(g + pre + "_ssh", c.ssh);
+        config::Set(g + pre + "_ssh_host", c.sshHost);
+        config::Set(g + pre + "_ssh_port", c.sshPort);
+        config::Set(g + pre + "_ssh_user", c.sshUser);
+        config::Set(g + pre + "_ssh_key", c.sshKey);
+    };
+    conn("mysql", mysql);
+    conn("pg", pg);
     config::SetInt(g + "php_port", phpPort);
     config::Set(g + "flutter_device", flutterDevice);
     config::Flush();
@@ -463,6 +488,36 @@ void PlanDart(Ctx& c) {
     c.plan.steps.push_back(Step("dart run", Args({dart, "run", c.file}), cwd));
 }
 
+// Opsi SSL klien mysql. MySQL 8 memakai --ssl-mode, klien MariaDB memakai --ssl +
+// --ssl-verify-server-cert (yang selalu ikut memeriksa nama host).
+void MysqlSsl(BuildStep& s, const SqlConn& conn, const wxString& exe, bool tunnel, wxString* note) {
+    if (conn.ssl == SslMode::Off) return;
+    SslMode m = conn.ssl;
+    const bool maria = toolchains::IsMariaDbClient(exe);
+    if (maria) {
+        if (tunnel && m != SslMode::Required) {
+            m = SslMode::Required;
+            *note = "SSL: lewat SSH tunnel host-nya menjadi 127.0.0.1, sedangkan klien MariaDB selalu mencocokkan nama "
+                    "host sertifikat — verifikasi sertifikat dilewati (koneksi tetap terenkripsi; server SSH sudah "
+                    "terverifikasi).";
+        }
+        s.argv.Add("--ssl");
+        s.argv.Add(m == SslMode::Required ? "--skip-ssl-verify-server-cert" : "--ssl-verify-server-cert");
+    } else {
+        if (tunnel && m == SslMode::VerifyIdentity) {
+            m = SslMode::VerifyCa;
+            *note = "SSL: lewat SSH tunnel host-nya menjadi 127.0.0.1, jadi nama host sertifikat tidak bisa dicocokkan — "
+                    "dipakai verifikasi CA.";
+        }
+        s.argv.Add(m == SslMode::Required ? "--ssl-mode=REQUIRED"
+                   : m == SslMode::VerifyCa ? "--ssl-mode=VERIFY_CA"
+                                            : "--ssl-mode=VERIFY_IDENTITY");
+    }
+    if (!conn.sslCa.empty()) s.argv.Add("--ssl-ca=" + conn.sslCa);
+    if (!conn.sslCert.empty()) s.argv.Add("--ssl-cert=" + conn.sslCert);
+    if (!conn.sslKey.empty()) s.argv.Add("--ssl-key=" + conn.sslKey);
+}
+
 void PlanSql(Ctx& c) {
     const LangId dialect = c.r.doc->lang;
     const bool pg = dialect == LangId::PostgreSQL;
@@ -476,6 +531,14 @@ void PlanSql(Ctx& c) {
         c.plan.error = wxString::Format("Koneksi %s untuk proyek ini belum diatur.", pg ? "PostgreSQL" : "MySQL");
         return;
     }
+    // SSH tunnel dibuka MainFrame lebih dulu; klien lalu tersambung ke port lokalnya.
+    const bool tunnel = conn.ssh && c.r.sqlTunnelPort > 0;
+    if (conn.ssh && !tunnel) {
+        c.plan.error = "SSH tunnel belum terbuka.";
+        return;
+    }
+    const wxString host = tunnel ? wxString("127.0.0.1") : conn.host;
+    const wxString port = tunnel ? wxString::Format("%d", c.r.sqlTunnelPort) : conn.port;
     wxString pw;
     secrets::Load(c.r.ps->SecretService(dialect), &pw);
     wxString exe;
@@ -485,6 +548,7 @@ void PlanSql(Ctx& c) {
     if (!pg) {
         if (!pw.empty()) {
             // Password lewat file opsi sementara (izin 600), bukan argumen yang terlihat di daftar proses.
+            // --defaults-extra-file harus menjadi argumen pertama.
             wxString cnf = wxFileName::CreateTempFileName(Join(paths::CacheDir(), "my"));
             wxFile f;
             if (f.Create(cnf, true, wxS_IRUSR | wxS_IWUSR)) {
@@ -497,13 +561,17 @@ void PlanSql(Ctx& c) {
                 s.tempFiles.push_back(cnf);
             }
         }
-        for (const wxString& a : {wxString("--table"), wxString("--show-warnings"), wxString("-h"), conn.host,
-                                  wxString("-P"), conn.port, wxString("-u"), conn.user})
+        for (const wxString& a : {wxString("--table"), wxString("--show-warnings"), wxString("-h"), host,
+                                  wxString("-P"), port, wxString("-u"), conn.user})
             s.argv.Add(a);
+        MysqlSsl(s, conn, exe, tunnel, &c.plan.note);
         if (!conn.database.empty()) s.argv.Add(conn.database);
     } else {
+        // Lewat tunnel: libpq menyambung ke hostaddr 127.0.0.1, tetapi sertifikat (verify-full)
+        // tetap dicocokkan dengan nama host asli.
+        if (tunnel) s.env["PGHOSTADDR"] = "127.0.0.1";
         for (const wxString& a : {wxString("-X"), wxString("-w"), wxString("-v"), wxString("ON_ERROR_STOP=1"),
-                                  wxString("-h"), conn.host, wxString("-p"), conn.port, wxString("-U"), conn.user})
+                                  wxString("-h"), conn.host, wxString("-p"), port, wxString("-U"), conn.user})
             s.argv.Add(a);
         if (!conn.database.empty()) {
             s.argv.Add("-d");
@@ -512,6 +580,14 @@ void PlanSql(Ctx& c) {
         s.argv.Add("-f");
         s.argv.Add("-");
         if (!pw.empty()) s.env["PGPASSWORD"] = pw;
+        if (conn.ssl != SslMode::Off) {
+            s.env["PGSSLMODE"] = conn.ssl == SslMode::Required   ? "require"
+                                 : conn.ssl == SslMode::VerifyCa ? "verify-ca"
+                                                                 : "verify-full";
+            if (!conn.sslCa.empty()) s.env["PGSSLROOTCERT"] = conn.sslCa;
+            if (!conn.sslCert.empty()) s.env["PGSSLCERT"] = conn.sslCert;
+            if (!conn.sslKey.empty()) s.env["PGSSLKEY"] = conn.sslKey;
+        }
     }
     s.stdinData = c.r.text;
     s.errCtx.stdinFile = c.r.doc->path;

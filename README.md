@@ -111,7 +111,21 @@ Run dengan javac (dan rustc) selalu mengompilasi ulang dulu, jadi perubahan di f
 dijalankan sebagai target (`-t`).
 
 `.sql` ditebak dialeknya dari isi (backtick/`AUTO_INCREMENT` → MySQL; `$$`/`SERIAL`/`::` → PostgreSQL),
-bisa diganti lewat status bar. Koneksi database diatur di *Run › Koneksi Database* (password di keychain OS).
+bisa diganti lewat status bar. Koneksi database diatur di *Run › Koneksi Database* (password di keychain OS):
+
+- **SSL / TLS** — mode *Wajib*, *Verifikasi CA*, atau *Verifikasi CA + nama host*, plus file CA dan (opsional)
+  cert & key klien untuk login pakai sertifikat. Hanya path file yang disimpan; isinya tidak disalin.
+  turboIDE mengenali klien `mysql` milik MySQL (`--ssl-mode=…`) atau MariaDB (`--ssl`,
+  `--ssl-verify-server-cert`, yang selalu ikut mencocokkan nama host); PostgreSQL lewat `PGSSLMODE`,
+  `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY`.
+- **SSH tunnel** — server, port, user, dan key SSH (opsional; tanpa key: ssh-agent / password). Saat Run SQL,
+  turboIDE menjalankan `ssh -N -L` (OpenSSH bawaan macOS/Linux/Windows 10+) ke port lokal, lalu klien
+  tersambung lewat port itu; Host & Port database diisi sebagaimana dilihat dari server SSH (sering
+  `127.0.0.1`). Tunnel dipakai ulang dan ditutup sendiri setelah 15 menit tidak dipakai atau saat turboIDE
+  keluar. Passphrase key, password SSH, dan konfirmasi host baru ditanyakan lewat dialog kecil turboIDE
+  (tidak disimpan). Lewat tunnel host-nya menjadi `127.0.0.1`, jadi pencocokan nama host sertifikat
+  diturunkan (MySQL: verifikasi CA; klien MariaDB: tanpa verifikasi) dan dicatat di Output; PostgreSQL tetap
+  memverifikasi nama host asli (`PGHOSTADDR`).
 
 ### AI Agent Box
 
@@ -148,9 +162,10 @@ sebagai proses terpisah dan keluarannya tampil di panel Output (bisa di-Stop).
 | Pull | `git pull --no-edit` (merge bila `pull.rebase` belum diatur); file conflict tampil merah di Output — klik untuk membuka |
 | Push | `git push`; push pertama otomatis `-u origin <branch>`, URL remote ditanyakan bila belum ada |
 | Switch Branch… | pindah branch, buat branch baru, atau ambil branch remote (`git switch`) |
+| History… | jendela baca-saja: grafik branch (`git log --graph`, 300 commit terakhir; semua branch / branch aktif) atau pergerakan HEAD (`git reflog`); klik commit → detail & file yang berubah, klik dua kali nama file → buka |
 
-Branch aktif tampil di status bar (klik untuk pindah); nilainya dibaca langsung dari `.git/HEAD`, tanpa
-menjalankan git berkala. GitHub, GitLab (termasuk self-hosted), dan Bitbucket sama saja: cukup URL HTTPS atau SSH.
+Menu yang sama ada di tombol **Git** pada toolbar. Branch aktif tampil di status bar (klik untuk pindah);
+nilainya dibaca langsung dari `.git/HEAD`, tanpa menjalankan git berkala. GitHub, GitLab (termasuk self-hosted), dan Bitbucket sama saja: cukup URL HTTPS atau SSH.
 Sebelum Pull, Commit, dan pindah branch, file yang belum disimpan ditawarkan untuk disimpan dulu.
 
 **Login** — turboIDE tidak menyimpan token:
@@ -191,8 +206,8 @@ Terukur di macOS 26 (Apple Silicon, Retina, jendela 1240×800, 1–3 file, folde
 - semua view digambar ke satu layer dengan backing store sRGB 8-bit, bukan RGBA16F (−17 MB);
 - tombol & bar digambar sendiri (tanpa layer native tambahan), Scintilla tanpa pixmap per-baris;
 - AI box dihancurkan saat ditutup; output dibatasi 5.000 baris; file > 20 MB tanpa highlight;
-- Git lewat git CLI sebagai proses terpisah, hanya saat dipakai. Terukur di skenario yang sama: RAM idle
-  43,6 MB sebelum dan sesudah fitur Git (binary +133 KB).
+- Git dan SSH tunnel lewat git/ssh bawaan sebagai proses terpisah, hanya saat dipakai. RAM idle tetap ±44 MB;
+  jendela History menambah ±14 MB hanya selama terbuka (buffer jendela kedua) dan dilepas saat ditutup.
 
 Sebagian besar sisanya adalah buffer jendela milik OS (±15 MB untuk jendela 1240×800 di Retina),
 jadi angkanya naik-turun mengikuti ukuran jendela.
@@ -212,7 +227,7 @@ jadi angkanya naik-turun mengikuti ukuran jendela.
 
 ## Sengaja tidak ada
 
-LSP/autocomplete, indexing proyek, debugger, Git lanjutan (diff, history, resolve conflict, stash/rebase,
+LSP/autocomplete, indexing proyek, debugger, Git lanjutan (diff isi file, resolve conflict, stash/rebase,
 panel status live), terminal emulator, plugin, minimap, preview WebView, find-in-files, refactoring,
 telemetry, auto-update. Ini menjaga anggaran memori, bukan sekadar memangkas fitur.
 

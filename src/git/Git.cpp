@@ -2,6 +2,7 @@
 
 #include "build/Toolchains.h"
 #include "util/Argv.h"
+#include "util/Askpass.h"
 #include "util/Paths.h"
 #include "util/ShellEnv.h"
 
@@ -214,6 +215,80 @@ std::vector<Branch> RemoteOnly(const std::vector<Branch>& all) {
     return r;
 }
 
+namespace {
+std::vector<std::string> Lines(const std::string& out) {
+    std::vector<std::string> r;
+    size_t pos = 0;
+    while (pos < out.size()) {
+        size_t nl = out.find('\n', pos);
+        if (nl == std::string::npos) nl = out.size();
+        std::string line = out.substr(pos, nl - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        r.push_back(line);
+        pos = nl + 1;
+    }
+    return r;
+}
+std::vector<std::string> Fields(const std::string& s) {
+    std::vector<std::string> r;
+    size_t pos = 0;
+    for (;;) {
+        const size_t sep = s.find('\x1f', pos);
+        r.push_back(s.substr(pos, sep == std::string::npos ? std::string::npos : sep - pos));
+        if (sep == std::string::npos) break;
+        pos = sep + 1;
+    }
+    return r;
+}
+}  // namespace
+
+std::vector<LogLine> ParseGraphLog(const std::string& out) {
+    std::vector<LogLine> r;
+    for (const std::string& line : Lines(out)) {
+        LogLine l;
+        const size_t sep = line.find('\x1f');
+        if (sep == std::string::npos) {
+            if (line.find_first_not_of(' ') == std::string::npos) continue;
+            l.graph = FromBytes(line);
+        } else {
+            l.graph = FromBytes(line.substr(0, sep));
+            const std::vector<std::string> f = Fields(line.substr(sep + 1));
+            if (f.size() < 5) continue;
+            l.hash = FromBytes(f[0]);
+            l.refs = FromBytes(f[1]);
+            l.subject = FromBytes(f[2]);
+            l.author = FromBytes(f[3]);
+            l.when = FromBytes(f[4]);
+        }
+        r.push_back(l);
+    }
+    return r;
+}
+
+wxString PrettyGraph(const wxString& graph) {
+    wxString g = graph;
+    g.Replace("*", wxString::FromUTF8("\xE2\x97\x8F"));  // ●
+    g.Replace("|", wxString::FromUTF8("\xE2\x94\x82"));  // │
+    return g;
+}
+
+std::vector<RefLogLine> ParseReflog(const std::string& out) {
+    std::vector<RefLogLine> r;
+    for (const std::string& line : Lines(out)) {
+        const std::vector<std::string> f = Fields(line);
+        if (f.size() < 3 || f[0].empty()) continue;
+        RefLogLine l;
+        l.hash = FromBytes(f[0]);
+        l.action = FromBytes(f[1]);
+        // %gd dengan --date=relative: "HEAD@{2 hours ago}" → ambil isi kurung kurawal
+        const size_t a = f[2].find("@{"), b = f[2].rfind('}');
+        l.when = a != std::string::npos && b != std::string::npos && b > a + 2 ? FromBytes(f[2].substr(a + 2, b - a - 2))
+                                                                               : FromBytes(f[2]);
+        r.push_back(l);
+    }
+    return r;
+}
+
 wxString RepoNameFromUrl(const wxString& url) {
     wxString s = url;
     s.Trim().Trim(false);
@@ -254,18 +329,11 @@ int FirstConflictLine(const wxString& file) {
 wxString Exe() { return toolchains::Find("git"); }
 
 std::map<wxString, wxString> Env() {
-    const wxString self = wxStandardPaths::Get().GetExecutablePath();
-    std::map<wxString, wxString> env = {
-        {"GIT_ASKPASS", self},           // username/token HTTPS → dialog turboIDE
-        {"SSH_ASKPASS", self},           // passphrase key SSH / konfirmasi host
-        {"SSH_ASKPASS_REQUIRE", "force"},
-        {"TURBOIDE_ASKPASS", "1"},       // penanda: turboIDE dipanggil sebagai askpass
-        {"GIT_TERMINAL_PROMPT", "0"},    // tidak ada terminal: jangan menunggu input di sana
-        {"GIT_EDITOR", "true"},          // merge commit memakai pesan bawaan, tanpa editor
-        {"GIT_MERGE_AUTOEDIT", "no"},
-        {"GIT_PAGER", "cat"},
-        {"GIT_LITERAL_PATHSPECS", "1"},  // nama file seperti "a[1].txt" bukan pola glob
-    };
+    std::map<wxString, wxString> env = AskpassEnv();  // username/token HTTPS, passphrase SSH → dialog turboIDE
+    env["GIT_EDITOR"] = "true";              // merge commit memakai pesan bawaan, tanpa editor
+    env["GIT_MERGE_AUTOEDIT"] = "no";
+    env["GIT_PAGER"] = "cat";
+    env["GIT_LITERAL_PATHSPECS"] = "1";      // nama file seperti "a[1].txt" bukan pola glob
     AddConfig(env, "core.quotePath", "false");  // nama file non-ASCII tampil apa adanya
     return env;
 }

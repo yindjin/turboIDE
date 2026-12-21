@@ -42,4 +42,6 @@ enum {
     ID_GIT_PULL,
     ID_GIT_PUSH,
     ID_GIT_BRANCH,
+    ID_GIT_HISTORY,
+    ID_GIT_TOOLBAR,
 };
