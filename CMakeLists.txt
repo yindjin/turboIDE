@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 # macOS 11+ (harus diset sebelum project()); berlaku juga untuk wxWidgets.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS")
-project(turboIDE VERSION 1.0.0 LANGUAGES C CXX)
+project(turboIDE VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

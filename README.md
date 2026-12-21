@@ -5,21 +5,24 @@
 IDE native yang ringan untuk macOS, Windows, dan Linux — C++17 + wxWidgets + Scintilla.
 Tanpa Electron, tanpa JVM, tanpa LSP, tanpa proses latar.
 
-## Unduh & pasang (v1.0.0)
+## Unduh & pasang (v1.1.0)
 
 File siap pakai ada di folder [`release/`](release/):
 
 | OS | File | Cara pasang |
 |---|---|---|
-| Windows 10/11 x64 | `turboIDE-1.0.0-windows-x64-setup.exe` | jalankan installer (bisa tanpa admin) |
-| macOS 11+ (Intel & Apple Silicon) | `turboIDE-1.0.0-macos-universal.dmg` | buka DMG, seret turboIDE ke Applications |
-| Linux x64 (Debian/Ubuntu) | `turboIDE-1.0.0-linux-amd64.deb` | `sudo apt install ./turboIDE-1.0.0-linux-amd64.deb` |
-| Linux x64 (lainnya) | `turboIDE-1.0.0-linux-x86_64.tar.gz` | ekstrak, jalankan `bin/turboIDE` (butuh GTK3) |
+| Windows 10/11 x64 | `turboIDE-1.1.0-windows-x64-setup.exe` | jalankan installer (bisa tanpa admin) |
+| macOS 11+ (Intel & Apple Silicon) | `turboIDE-1.1.0-macos-universal.dmg` | buka DMG, seret turboIDE ke Applications |
+| Linux x64 (Debian/Ubuntu) | `turboIDE-1.1.0-linux-amd64.deb` | `sudo apt install ./turboIDE-1.1.0-linux-amd64.deb` |
+| Linux x64 (lainnya) | `turboIDE-1.1.0-linux-x86_64.tar.gz` | ekstrak, jalankan `bin/turboIDE` (butuh GTK3) |
 
 Binary belum ditandatangani sertifikat developer, jadi saat pertama kali dibuka:
 Windows SmartScreen → *More info → Run anyway*; macOS → klik kanan turboIDE → *Open*
 (atau `xattr -dr com.apple.quarantine /Applications/turboIDE.app`).
 `SHA256SUMS.txt` berisi checksum semua file.
+
+**Panduan penggunaan** (PDF, Bahasa Indonesia, dengan screenshot): [`docs/panduan-turboIDE.pdf`](docs/panduan-turboIDE.pdf)
+— ikut juga di `release/` sebagai `turboIDE-1.1.0-panduan.pdf`.
 
 ## Build & jalankan
 
