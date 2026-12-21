@@ -7,7 +7,7 @@ Tanpa Electron, tanpa JVM, tanpa LSP, tanpa proses latar.
 
 ## Unduh & pasang (v1.1.0)
 
-File siap pakai ada di folder [`release/`](release/):
+File siap pakai ada di folder [`release/`](release/) dan di halaman [Releases](https://github.com/yindjin/turboIDE/releases):
 
 | OS | File | Cara pasang |
 |---|---|---|
@@ -22,7 +22,7 @@ Windows SmartScreen → *More info → Run anyway*; macOS → klik kanan turboID
 `SHA256SUMS.txt` berisi checksum semua file.
 
 **Panduan penggunaan** (PDF, Bahasa Indonesia, dengan screenshot): [`docs/panduan-turboIDE.pdf`](docs/panduan-turboIDE.pdf)
-— ikut juga di `release/` sebagai `turboIDE-1.1.0-panduan.pdf`.
+— ikut juga di `release/` sebagai `turboIDE-1.1.0-panduan.pdf`. Perubahan tiap versi: [`docs/catatan-rilis.md`](docs/catatan-rilis.md).
 
 ## Build & jalankan
 
