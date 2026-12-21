@@ -36,4 +36,10 @@ enum {
     ID_COPY_PATH,
     ID_CLEAR_OUTPUT,
     ID_FLUTTER_DEVICE,
+    ID_GIT_INIT,  // urutan ID git dipakai Bind(range) di MainFrameGit.cpp
+    ID_GIT_CLONE,
+    ID_GIT_COMMIT,
+    ID_GIT_PULL,
+    ID_GIT_PUSH,
+    ID_GIT_BRANCH,
 };

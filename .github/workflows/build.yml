@@ -30,7 +30,7 @@ jobs:
           # jendela 1240×800); Windows/Linux longgar dulu, perketat setelah ada angka.
           - { name: Windows x64, os: windows-latest, ram: 40, exe: build/turboIDE.exe }
           - { name: macOS universal, os: macos-latest, ram: 50, exe: build/turboIDE.app/Contents/MacOS/turboIDE }
-          - { name: Linux x64 (GTK3), os: ubuntu-24.04, ram: 60, exe: build/turboIDE }
+          - { name: Linux x64 (GTK3), os: ubuntu-24.04, ram: 80, exe: build/turboIDE }
     steps:
       - uses: actions/checkout@v4
 
@@ -92,11 +92,10 @@ jobs:
           rc=0; out=$(${{ matrix.exe }} --selftest-memory=${{ matrix.ram }} tests/UnitTests.cpp) || rc=$?
           echo "$out"; echo "::notice title=RAM macOS::$out"; exit $rc
 
-      # Belum dikalibrasi di Linux: angka terukur tampil sebagai annotation, tidak memblokir rilis.
       # stdout+stderr ditulis ke annotation (report.sh) agar penyebab gagal terbaca tanpa login.
+      # Terukur 64,2 MB di runner ubuntu-24.04 (GTK3, Xvfb) → batas 80 MB.
       - name: RAM gate (Linux, Xvfb)
         if: runner.os == 'Linux'
-        continue-on-error: true
         timeout-minutes: 3
         run: |
           rc=0; xvfb-run -a -s "-screen 0 1280x1024x24" ${{ matrix.exe }} --selftest-memory=${{ matrix.ram }} tests/UnitTests.cpp > ram.log 2>&1 || rc=$?
@@ -115,10 +114,8 @@ jobs:
         timeout-minutes: 3
         run: ${{ matrix.exe }} --selftest-editor
 
-      # Seperti RAM gate: jalannya app di Xvfb pada CI belum terbukti, jadi belum memblokir rilis.
       - name: Editor self-test (Linux, Xvfb)
         if: runner.os == 'Linux'
-        continue-on-error: true
         timeout-minutes: 3
         run: |
           rc=0; xvfb-run -a -s "-screen 0 1280x1024x24" ${{ matrix.exe }} --selftest-editor > editor.log 2>&1 || rc=$?

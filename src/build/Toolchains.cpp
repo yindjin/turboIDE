@@ -25,6 +25,14 @@ std::vector<wxString> Candidates(const wxString& key) {
 
 namespace toolchains {
 
+#if defined(__WXOSX__)
+constexpr const char* kGitHint = "xcode-select --install (atau brew install git)";
+#elif defined(__WXMSW__)
+constexpr const char* kGitHint = "Git for Windows (git-scm.com), sudah termasuk Git Credential Manager";
+#else
+constexpr const char* kGitHint = "paket git (mis. sudo apt install git)";
+#endif
+
 const std::vector<Tool>& Known() {
     static const std::vector<Tool> tools = {
         {"javac", "javac (Java compiler)", "JDK 17+ (mis. Temurin)"},
@@ -44,6 +52,7 @@ const std::vector<Tool>& Known() {
         {"claude", "Claude Code CLI", "npm install -g @anthropic-ai/claude-code"},
         {"codex", "OpenAI Codex CLI", "npm install -g @openai/codex"},
         {"gemini", "Gemini CLI", "npm install -g @google/gemini-cli"},
+        {"git", "Git", kGitHint},
     };
     return tools;
 }

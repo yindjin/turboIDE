@@ -154,6 +154,7 @@ MainFrame::MainFrame(const wxArrayString& files)
     BuildMenus();
     BuildLayout();
     BindEvents();
+    BindGitEvents();
     m_runner = std::make_unique<Runner>(m_output);
     ApplyTheme();
     wxPersistentRegisterAndRestore(this, "MainFrame");
@@ -163,6 +164,7 @@ MainFrame::MainFrame(const wxArrayString& files)
     ShowEditorOrWelcome();
     UpdateTitle();
     UpdateStatus();
+    RefreshGit();
     SyncMenuChecks();
     m_ramTimer.SetOwner(this);
     m_ramTimer.StartOnce(3000);  // ukur setelah jendela selesai digambar, lalu tiap 5 detik
@@ -248,6 +250,16 @@ void MainFrame::BuildMenus() {
     run->Append(ID_FLUTTER_DEVICE, "&Flutter Device…");
     run->Append(ID_SQL_CONN, "Koneksi &Database…");
 
+    auto* gitMenu = new wxMenu;
+    gitMenu->Append(ID_GIT_INIT, "&Create Repository…");
+    gitMenu->Append(ID_GIT_CLONE, "C&lone…");
+    gitMenu->AppendSeparator();
+    gitMenu->Append(ID_GIT_COMMIT, "&Commit…\tCtrl+K");
+    gitMenu->Append(ID_GIT_PULL, "P&ull\tCtrl+T");
+    gitMenu->Append(ID_GIT_PUSH, "&Push\tCtrl+Shift+K");
+    gitMenu->AppendSeparator();
+    gitMenu->Append(ID_GIT_BRANCH, "Switch &Branch…");
+
     auto* ai = new wxMenu;
     ai->Append(ID_TOGGLE_AI, "Buka / Tutup AI Agent Box");
     ai->Append(ID_AI_LOGIN, "Login…");
@@ -261,6 +273,7 @@ void MainFrame::BuildMenus() {
     bar->Append(search, "&Search");
     bar->Append(view, "&View");
     bar->Append(run, "&Run");
+    bar->Append(gitMenu, "&Git");
     bar->Append(ai, "&AI");
     bar->Append(help, "&Help");
     SetMenuBar(bar);
@@ -375,7 +388,10 @@ void MainFrame::BindEvents() {
         }
     });
     Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& e) {
-        if (e.GetActive() && !m_closing) CallAfter([this] { CheckExternalChanges(); });
+        if (e.GetActive() && !m_closing) CallAfter([this] {
+            CheckExternalChanges();
+            RefreshGit();  // branch bisa diganti dari terminal / aplikasi lain
+        });
         e.Skip();
     });
 
@@ -506,7 +522,8 @@ void MainFrame::BindEvents() {
         info.SetName("turboIDE");
         info.SetVersion(TURBO_VERSION);
         info.SetDescription("IDE native yang ringan: tulis, compile, jalan.\n"
-                            "Java · Python · PHP · MySQL · PostgreSQL · HTML · JS · Rust · Dart/Flutter · YAML · JSON");
+                            "Java · Python · PHP · MySQL · PostgreSQL · HTML · JS · Rust · Dart/Flutter · YAML · JSON\n"
+                            "Git: create, clone, commit, pull, push, branch (git CLI)");
         info.SetCopyright("Komponen pihak ketiga: lihat THIRD_PARTY_NOTICES.txt");
         wxAboutBox(info, this);
     }, wxID_ABOUT);
@@ -778,6 +795,7 @@ void MainFrame::OpenFolder(const wxString& dirIn) {
     ShowPane(m_tree, true);
     config::Set("session/project", m_projectDir);
     UpdateTitle();
+    RefreshGit();
     SyncMenuChecks();
 }
 
@@ -806,6 +824,7 @@ void MainFrame::Activate(int idx) {
     UpdateTitle();
     UpdateStatus();
     m_status->ClearTransient();  // pesan lama (mis. "Tidak ada file yang aktif") tak relevan lagi
+    RefreshGit();
     if (m_ai) m_ai->UpdateAttachLabels();
     m_editor->SetFocus();
 }
@@ -843,6 +862,7 @@ bool MainFrame::CloseDoc(int idx) {
         m_tabs->SetActive(m_active);
     }
     ShowEditorOrWelcome();
+    RefreshGit();
     UpdateTitle();
     UpdateStatus();
     if (m_ai) m_ai->UpdateAttachLabels();
@@ -952,6 +972,10 @@ void MainFrame::UpdateRam() {
 }
 
 void MainFrame::OnStatusClick(int field, const wxPoint& screenPos) {
+    if (field == StatusBar::Branch) {
+        OnGitBranch();
+        return;
+    }
     Document* d = Active();
     if (!d) return;
     wxMenu m;

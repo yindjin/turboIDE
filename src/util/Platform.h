@@ -18,4 +18,9 @@ bool ChooseFilesOrFolders(wxWindow* parent, const wxString& message, const wxStr
 // macOS: gambar semua subview ke SATU layer milik content view (bukan satu
 // IOSurface per view) — memangkas puluhan MB buffer grafis. No-op di OS lain.
 void FlattenWindowLayers(wxWindow* topLevel);
+// Bawa aplikasi ke depan (dipakai proses askpass git yang dijalankan di latar).
+void BringToFront();
+// macOS 11+: wxCheckListBox memakai gaya tabel "automatic" yang memberi kolom
+// centang ruang ±115 pt (teks jauh dari kotaknya). Rapatkan. No-op di OS lain.
+void TightenCheckList(wxWindow* list);
 }

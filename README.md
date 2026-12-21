@@ -74,6 +74,7 @@ Uji unit: `cmake -S . -B build -DTURBO_TESTS=ON && cmake --build build && ctest 
 - **Compile & run** memakai toolchain yang sudah terpasang; output streaming + input stdin; klik baris error
   untuk lompat ke file:baris.
 - **AI Agent Box** (Ctrl+Shift+A) untuk Claude, Gemini, OpenAI.
+- **Git** sederhana: create repository, clone, commit, pull, push, switch branch (GitHub/GitLab).
 
 ### Bahasa
 
@@ -133,6 +134,34 @@ Dua mode per provider (tombol **Login…**):
 Lampirkan file aktif / seleksi dengan tombol `+ File` / `+ Seleksi`; klik kanan blok kode di jawaban untuk
 menyisipkannya ke editor.
 
+### Git
+
+Menu **Git** memakai git yang sudah terpasang (macOS: `xcode-select --install`; Windows: Git for Windows;
+Linux: paket `git`). Tidak ada panel yang berjalan di latar: dialog dibuat saat dipakai, perintah berjalan
+sebagai proses terpisah dan keluarannya tampil di panel Output (bisa di-Stop).
+
+| Menu | Yang dijalankan |
+|---|---|
+| Create Repository… | `git init` (+ `git remote add origin <url>` bila diisi) |
+| Clone… | `git clone <url> <folder>`, lalu folder langsung dibuka sebagai proyek |
+| Commit… | centang file, tulis pesan → `git add` + `git commit`; tombol **Commit & Push** |
+| Pull | `git pull --no-edit` (merge bila `pull.rebase` belum diatur); file conflict tampil merah di Output — klik untuk membuka |
+| Push | `git push`; push pertama otomatis `-u origin <branch>`, URL remote ditanyakan bila belum ada |
+| Switch Branch… | pindah branch, buat branch baru, atau ambil branch remote (`git switch`) |
+
+Branch aktif tampil di status bar (klik untuk pindah); nilainya dibaca langsung dari `.git/HEAD`, tanpa
+menjalankan git berkala. GitHub, GitLab (termasuk self-hosted), dan Bitbucket sama saja: cukup URL HTTPS atau SSH.
+Sebelum Pull, Commit, dan pindah branch, file yang belum disimpan ditawarkan untuk disimpan dulu.
+
+**Login** — turboIDE tidak menyimpan token:
+
+- Windows: Git for Windows sudah membawa Git Credential Manager; push pertama membuka login GitHub/GitLab di browser.
+- macOS/Linux: pasang [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager) untuk login
+  lewat browser, atau pakai SSH key. Tanpa itu, git menanyakan username dan **Personal Access Token** lewat
+  dialog kecil turboIDE (askpass); jawabannya langsung diteruskan ke git, dan credential helper git
+  (mis. Keychain di macOS) yang menyimpannya.
+- Nama & email untuk commit ditanyakan di dialog Commit bila git belum mengenalnya (`git config --global`).
+
 ## Shortcut
 
 | Aksi | Windows / Linux | macOS |
@@ -144,6 +173,7 @@ menyisipkannya ke editor.
 | Cari · Ganti · Go to line | Ctrl+F · Ctrl+H · Ctrl+L | ⌘F · ⌥⌘F · ⌘L |
 | Panel Project · Output · AI | Ctrl+Shift+E · Ctrl+J · Ctrl+Shift+A | ⇧⌘E · ⌘J · ⇧⌘A |
 | Tema Dark/White | Ctrl+Alt+T | ⌥⌘T |
+| Git: Commit · Pull · Push | Ctrl+K · Ctrl+T · Ctrl+Shift+K | ⌘K · ⌘T · ⇧⌘K |
 
 ## Memori
 
@@ -160,7 +190,9 @@ Terukur di macOS 26 (Apple Silicon, Retina, jendela 1240×800, 1–3 file, folde
 - kursor solid tanpa timer kedip di macOS (default; `editor/caret_blink=1` di `turboide.ini` untuk kedip);
 - semua view digambar ke satu layer dengan backing store sRGB 8-bit, bukan RGBA16F (−17 MB);
 - tombol & bar digambar sendiri (tanpa layer native tambahan), Scintilla tanpa pixmap per-baris;
-- AI box dihancurkan saat ditutup; output dibatasi 5.000 baris; file > 20 MB tanpa highlight.
+- AI box dihancurkan saat ditutup; output dibatasi 5.000 baris; file > 20 MB tanpa highlight;
+- Git lewat git CLI sebagai proses terpisah, hanya saat dipakai. Terukur di skenario yang sama: RAM idle
+  43,6 MB sebelum dan sesudah fitur Git (binary +133 KB).
 
 Sebagian besar sisanya adalah buffer jendela milik OS (±15 MB untuk jendela 1240×800 di Retina),
 jadi angkanya naik-turun mengikuti ukuran jendela.
@@ -180,8 +212,9 @@ jadi angkanya naik-turun mengikuti ukuran jendela.
 
 ## Sengaja tidak ada
 
-LSP/autocomplete, indexing proyek, debugger, Git, terminal emulator, plugin, minimap, preview WebView,
-find-in-files, refactoring, telemetry, auto-update. Ini menjaga anggaran memori, bukan sekadar memangkas fitur.
+LSP/autocomplete, indexing proyek, debugger, Git lanjutan (diff, history, resolve conflict, stash/rebase,
+panel status live), terminal emulator, plugin, minimap, preview WebView, find-in-files, refactoring,
+telemetry, auto-update. Ini menjaga anggaran memori, bukan sekadar memangkas fitur.
 
 ## Lisensi pihak ketiga
 

@@ -61,6 +61,7 @@ set(TURBO_SOURCES
   src/app/App.cpp
   src/app/MainFrame.cpp
   src/app/MainFrameBuild.cpp
+  src/app/MainFrameGit.cpp
   src/editor/EditorView.cpp
   src/editor/Indent.cpp
   src/editor/FileIO.cpp
@@ -82,6 +83,8 @@ set(TURBO_SOURCES
   src/ai/ApiBackend.cpp
   src/ai/CliBackend.cpp
   src/ai/AuthStatus.cpp
+  src/git/Git.cpp
+  src/git/GitDialogs.cpp
   src/ai/ChatView.cpp
   src/ai/AiPanel.cpp
   src/ai/LoginDialog.cpp
@@ -202,7 +205,7 @@ if(TURBO_TESTS)
     src/build/BuildPlan.cpp src/build/ErrorParser.cpp src/build/Toolchains.cpp
     src/lang/Languages.cpp src/lang/Keywords.cpp
     src/editor/Indent.cpp src/editor/EditorView.cpp src/editor/FileIO.cpp
-    src/theme/Theme.cpp src/ai/SseParser.cpp src/ai/AuthStatus.cpp
+    src/theme/Theme.cpp src/ai/SseParser.cpp src/ai/AuthStatus.cpp src/git/Git.cpp
     src/util/Paths.cpp src/util/Config.cpp src/util/Secrets.cpp src/util/ShellEnv.cpp src/util/Json.cpp
     third_party/yyjson/yyjson.c)
   target_include_directories(turbo_tests PRIVATE src third_party)

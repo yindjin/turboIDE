@@ -57,7 +57,10 @@ void StatusBar::Relayout() {
     }
     int ramW = m_text[Ram].empty() ? 0 : dc.GetTextExtent(m_text[Ram]).x + pad * 2;
     m_rect[Ram] = wxRect(GetClientSize().x - ramW - FromDIP(4), 0, ramW, h);
-    m_rect[Message] = wxRect(x + pad, 0, std::max(0, m_rect[Ram].x - x - pad * 2), h);
+    const int brW = m_text[Branch].empty() ? 0 : dc.GetTextExtent(m_text[Branch]).x + pad * 2;
+    m_rect[Branch] = brW ? wxRect(m_rect[Ram].x - brW, 0, brW, h) : wxRect();
+    const int right = brW ? m_rect[Branch].x : m_rect[Ram].x;
+    m_rect[Message] = wxRect(x + pad, 0, std::max(0, right - x - pad * 2), h);
 }
 
 void StatusBar::OnPaint(wxPaintEvent&) {

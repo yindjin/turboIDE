@@ -88,6 +88,10 @@ bool SnapshotWindow(wxWindow* w, const wxString& pngPath) {
 
 void FlattenWindowLayers(wxWindow*) {}
 
+void BringToFront() {}  // Windows/Linux: dialog modal baru sudah tampil di depan
+
+void TightenCheckList(wxWindow*) {}
+
 bool ChooseFilesOrFolders(wxWindow*, const wxString&, const wxString&, wxArrayString*) { return false; }
 
 #endif  // !__WXOSX__

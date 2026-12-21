@@ -8,9 +8,12 @@
 #include "editor/Document.h"
 #include "editor/FileIO.h"
 #include "editor/Indent.h"
+#include "git/Git.h"
 #include "lang/Languages.h"
 #include "util/Config.h"
+#include "util/Argv.h"
 #include "util/Json.h"
+#include "util/ShellEnv.h"
 #include "util/StdinFeeder.h"
 #include "util/Utf8Locale.h"
 
@@ -26,6 +29,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -469,6 +473,213 @@ static void TestAuthStatus() {
     CHECK(!auth::LooksLikeApiKey(AiProvider::OpenAI, "def main():\n    print('sk-" + pad + "')"));
 }
 
+static bool Has(const BuildStep& s, const wxString& arg) { return s.argv.Index(arg) != wxNOT_FOUND; }
+
+static void TestGitParsers() {
+    // git status --porcelain=v1 -z: rename = "R  baru\0lama\0", folder untracked diakhiri "/".
+    const std::string st(" M a.txt\0?? dir baru/\0R  baru.txt\0lama.txt\0UU konflik.txt\0 D hapus.txt\0A  tambah.txt\0", 76);
+    const std::vector<git::Change> ch = git::ParseStatusZ(st);
+    CHECK(ch.size() == 6);
+    if (ch.size() == 6) {
+        CHECK(ch[0].path == "a.txt" && ch[0].Label() == "ubah");
+        CHECK(ch[1].path == "dir baru/" && ch[1].Untracked() && ch[1].Label() == "baru");
+        CHECK(ch[2].path == "baru.txt" && ch[2].orig == "lama.txt" && ch[2].Label() == "rename");
+        CHECK(ch[3].Conflict() && ch[3].Label() == "conflict");
+        CHECK(ch[4].Label() == "hapus" && ch[5].Label() == "baru");
+    }
+    CHECK(git::ParseStatusZ("").empty());
+
+    const std::string refs =
+        "refs/heads/main\t*\torigin/main\n"
+        "refs/heads/fitur/x\t \t\n"
+        "refs/remotes/origin/HEAD\t \t\n"
+        "refs/remotes/origin/main\t \t\n"
+        "refs/remotes/origin/fitur/x\t \t\n"
+        "refs/remotes/origin/lain\t \t\n";
+    const std::vector<git::Branch> br = git::ParseRefs(refs);
+    CHECK(br.size() == 5);  // origin/HEAD dilewati
+    CHECK(!br.empty() && br[0].name == "main" && br[0].current && br[0].upstream == "origin/main" && !br[0].remote);
+    const std::vector<git::Branch> ro = git::RemoteOnly(br);
+    CHECK(ro.size() == 1 && ro[0].name == "origin/lain" && ro[0].remote);
+
+    CHECK(git::RepoNameFromUrl("https://github.com/yindjin/turboIDE.git") == "turboIDE");
+    CHECK(git::RepoNameFromUrl("git@gitlab.com:grup/sub/proyek.git") == "proyek");
+    CHECK(git::RepoNameFromUrl("https://gitlab.example.com/a/b/repo/") == "repo");
+    CHECK(git::RepoNameFromUrl("  C:\\repos\\lokal.git ") == "lokal");
+
+    // Repo & branch dibaca langsung dari .git (tanpa proses), termasuk worktree (.git = berkas).
+    Make("fakerepo/.git/HEAD", "ref: refs/heads/fitur/x\n");
+    Make("fakerepo/src/deep/f.txt", "x");
+    CHECK(git::FindRoot(g_tmp + "/fakerepo/src/deep") == Norm(g_tmp + "/fakerepo"));
+    CHECK(git::ReadHead(g_tmp + "/fakerepo").branch == "fitur/x");
+    Make("fakerepo/.git/worktrees/wt/HEAD", "0123456789abcdef0123456789abcdef01234567\n");
+    Make("wt/.git", "gitdir: ../fakerepo/.git/worktrees/wt\n");
+    const git::Head wt = git::ReadHead(git::FindRoot(g_tmp + "/wt"));
+    CHECK(wt.ok && wt.branch.empty() && wt.Label() == "(detached 0123456)");
+    CHECK(git::FindRoot(g_tmp + "/bukan-repo-" + wxString::Format("%d", 7)).empty() ||
+          !git::FindRoot(g_tmp + "/bukan-repo-7").StartsWith(g_tmp + "/bukan"));
+
+    Make("conf/c.txt", "satu\ndua\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> origin/main\n");
+    CHECK(git::FirstConflictLine(g_tmp + "/conf/c.txt") == 3);
+    CHECK(git::FirstConflictLine(g_tmp + "/conf/tidak-ada.txt") == 0);
+    Make("conf/bersih.txt", "tanpa conflict\n");
+    CHECK(git::FirstConflictLine(g_tmp + "/conf/bersih.txt") == 0);
+
+    // Rencana perintah: argumen eksplisit, pesan & daftar file lewat file sementara.
+    const std::map<wxString, wxString> env = git::Env();
+    CHECK(env.at("GIT_TERMINAL_PROMPT") == "0" && env.at("GIT_CONFIG_COUNT") == "1" &&
+          env.at("GIT_CONFIG_KEY_0") == "core.quotePath");
+    std::vector<BuildStep> pl = git::PlanInit(g_tmp, "main", "https://github.com/u/r.git");
+    CHECK(pl.size() == 2 && Has(pl[0], "init") && pl[0].env["GIT_CONFIG_COUNT"] == "2" &&
+          pl[0].env["GIT_CONFIG_VALUE_1"] == "main");
+    CHECK(pl.size() == 2 && Has(pl[1], "remote") && Has(pl[1], "--") && pl[1].argv.Last() == "https://github.com/u/r.git");
+    pl = git::PlanCommit(g_tmp, {}, "pesan");
+    CHECK(pl.size() == 2 && Has(pl[0], "-A") && Has(pl[1], "-F") && pl[1].tempFiles.size() == 1);
+    for (const wxString& f : pl[1].tempFiles) wxRemoveFile(f);
+    pl = git::PlanCommit(g_tmp, {"a b.txt", "x[1].txt"}, "pesan");
+    CHECK(pl.size() == 2 && Has(pl[0], "--pathspec-file-nul") && Has(pl[1], "--pathspec-file-nul") &&
+          pl[1].tempFiles.size() == 2);
+    if (pl.size() == 2 && pl[1].tempFiles.size() == 2) {
+        wxFile f(pl[1].tempFiles[1]);
+        std::string list(64, '\0');
+        list.resize(static_cast<size_t>(std::max<long long>(0, f.Read(&list[0], list.size()))));
+        CHECK(list == std::string("a b.txt\0x[1].txt\0", 17));
+    }
+    for (const wxString& f : pl[1].tempFiles) wxRemoveFile(f);
+    pl = git::PlanPush(g_tmp, "origin", "main", true);
+    CHECK(pl.size() == 1 && Has(pl[0], "-u") && Has(pl[0], "origin") && pl[0].argv.Last() == "main");
+    CHECK(git::PlanPush(g_tmp, "", "", false)[0].argv.Last() == "push");
+    CHECK(Has(git::PlanPull(g_tmp, true)[0], "--no-rebase") && !Has(git::PlanPull(g_tmp, false)[0], "--no-rebase"));
+    CHECK(Has(git::PlanSwitch(g_tmp, "x", git::SwitchKind::Create)[0], "-c"));
+    CHECK(Has(git::PlanSwitch(g_tmp, "origin/x", git::SwitchKind::TrackRemote)[0], "--track"));
+    pl = git::PlanClone("https://github.com/u/r.git", g_tmp + "/klon/r");
+    CHECK(pl.size() == 1 && Has(pl[0], "--") && pl[0].cwd == Norm(g_tmp + "/klon"));
+}
+
+// Jalankan langkah rencana git secara sinkron (seperti Runner, tanpa UI).
+static bool RunGitSteps(const std::vector<BuildStep>& steps, bool echoFailure = true) {
+    for (const BuildStep& s : steps) {
+        wxExecuteEnv xenv;
+        xenv.cwd = s.cwd;
+        xenv.env = shellenv::ChildEnv(s.env);
+        auto* proc = new wxProcess;
+        proc->Redirect();
+        const long rc = ExecArgv(s.argv, wxEXEC_SYNC | wxEXEC_NOEVENTS, proc, &xenv);
+        std::string out;
+        for (wxInputStream* in : {proc->GetInputStream(), proc->GetErrorStream()}) {
+            char buf[4096];
+            while (in) {
+                in->Read(buf, sizeof buf);
+                if (!in->LastRead()) break;
+                out.append(buf, in->LastRead());
+            }
+        }
+        delete proc;
+        for (const wxString& f : s.tempFiles) wxRemoveFile(f);
+        if (rc != 0) {
+            if (echoFailure) std::printf("  [git gagal: %s] %s\n", s.title.utf8_string().c_str(), out.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
+static std::string GitOut(const wxString& root, const std::vector<wxString>& args) {
+    std::string out;
+    git::Query(root, args, &out);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return out;
+}
+
+static void TestGitIntegration() {
+    if (git::Exe().empty()) {
+        std::printf("(git tidak terpasang — uji integrasi git dilewati)\n");
+        return;
+    }
+    // Isolasi dari konfigurasi git pengguna (mis. commit.gpgsign, autocrlf, credential helper).
+    const wxString cfg = Make("gitcfg/global", "");
+    const char* vars[] = {"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",
+                          "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"};
+    const wxString vals[] = {cfg, "1", "Uji", "uji@example.com", "Uji", "uji@example.com"};
+    for (int i = 0; i < 6; ++i) wxSetEnv(vars[i], vals[i]);
+
+    const wxString base = g_tmp + "/git";
+    const wxString remote = base + "/remote.git", a = base + "/a", b = base + "/b";
+    wxFileName::Mkdir(a, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+    CHECK(git::Query(base, {"init", "--bare", "-q", "--initial-branch=main", remote}) == 0);  // seperti GitHub/GitLab
+
+    // Create repository + remote, lalu deteksi repo/branch tanpa proses.
+    CHECK(RunGitSteps(git::PlanInit(a, "main", remote)));
+    Make("git/a/sub/d.txt", "d\n");
+    CHECK(git::FindRoot(a + "/sub") == Norm(a));
+    CHECK(git::ReadHead(a).branch == "main");
+    CHECK(GitOut(a, {"remote", "get-url", "origin"}) == remote.utf8_string());
+    CHECK(git::Query(a, {"config", "user.name"}) != 0);  // identitas belum diatur → dialog Commit menanyakannya
+
+    // Commit sebagian file (spasi, unicode, karakter glob), pesan dengan kutip & baris baru.
+    Make("git/a/a.txt", "satu\n");
+    Make("git/a/b c.txt", "b\n");
+    Make("git/a/x[1].txt", "x\n");
+    Make("git/a/x1.txt", "jangan ikut\n");
+    Make("git/a/\xC3\xBC.txt", "u\n");
+    std::string st;
+    git::Query(a, {"status", "--porcelain=v1", "-z"}, &st);
+    CHECK(git::ParseStatusZ(st).size() == 6);  // 5 file + folder sub/
+    CHECK(RunGitSteps(git::PlanCommit(a, {"a.txt", "b c.txt", "x[1].txt"}, "Pertama: \"kutip\"\nbaris dua")));
+    CHECK(GitOut(a, {"ls-files"}) == "a.txt\nb c.txt\nx[1].txt");  // x1.txt tidak ikut walau cocok pola x[1]
+    CHECK(GitOut(a, {"log", "-1", "--format=%B"}) == "Pertama: \"kutip\"\nbaris dua");
+    st.clear();
+    git::Query(a, {"status", "--porcelain=v1", "-z"}, &st);
+    CHECK(git::ParseStatusZ(st).size() == 3);  // x1.txt, ü.txt, sub/
+    CHECK(RunGitSteps(git::PlanCommit(a, {}, "Kedua")));
+    st.clear();
+    git::Query(a, {"status", "--porcelain=v1", "-z"}, &st);
+    CHECK(st.empty());
+
+    // Push pertama (set upstream), clone, push dari klon, pull.
+    CHECK(RunGitSteps(git::PlanPush(a, "origin", "main", true)));
+    CHECK(GitOut(a, {"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"}) == "origin/main");
+    CHECK(RunGitSteps(git::PlanClone(remote, b)));
+    CHECK(git::ReadHead(b).branch == "main" && wxFileName::FileExists(b + "/\xC3\xBC.txt"));
+    Make("git/b/a.txt", "satu\ndari b\n");
+    CHECK(RunGitSteps(git::PlanCommit(b, {}, "Dari b")));
+    CHECK(RunGitSteps(git::PlanPush(b, "", "", false)));
+    CHECK(RunGitSteps(git::PlanPull(a, true)));
+    LoadedFile lf;
+    wxString err;
+    CHECK(ReadTextFile(a + "/a.txt", &lf, &err) && lf.utf8 == "satu\ndari b\n");
+
+    // Branch: buat & pindah, kembali, dan branch remote yang belum ada lokalnya.
+    CHECK(RunGitSteps(git::PlanSwitch(a, "fitur-baru", git::SwitchKind::Create)) && git::ReadHead(a).branch == "fitur-baru");
+    CHECK(RunGitSteps(git::PlanSwitch(a, "main", git::SwitchKind::Local)) && git::ReadHead(a).branch == "main");
+    CHECK(RunGitSteps(git::PlanSwitch(b, "dari-b", git::SwitchKind::Create)));
+    CHECK(RunGitSteps(git::PlanPush(b, "origin", "dari-b", true)));
+    CHECK(RunGitSteps(git::PlanSwitch(b, "main", git::SwitchKind::Local)));
+    CHECK(RunGitSteps(git::PlanPull(a, true)));
+    std::string refs;
+    git::Query(a, {"for-each-ref", "--format=%(refname)%09%(HEAD)%09%(upstream:short)", "refs/heads", "refs/remotes"},
+               &refs);
+    const std::vector<git::Branch> ro = git::RemoteOnly(git::ParseRefs(refs));
+    CHECK(ro.size() == 1 && !ro.empty() && ro[0].name == "origin/dari-b");
+    CHECK(RunGitSteps(git::PlanSwitch(a, "origin/dari-b", git::SwitchKind::TrackRemote)) &&
+          git::ReadHead(a).branch == "dari-b");
+    CHECK(RunGitSteps(git::PlanSwitch(a, "main", git::SwitchKind::Local)));
+
+    // Conflict saat pull: file yang bentrok terdeteksi lewat git (tanpa membaca teks pesan).
+    Make("git/b/a.txt", "versi b\n");
+    CHECK(RunGitSteps(git::PlanCommit(b, {}, "b ubah")) && RunGitSteps(git::PlanPush(b, "", "", false)));
+    Make("git/a/a.txt", "versi a\n");
+    CHECK(RunGitSteps(git::PlanCommit(a, {}, "a ubah")));
+    CHECK(!RunGitSteps(git::PlanPull(a, true), false));  // gagal karena conflict, memang diharapkan
+    std::string conflicted;
+    git::Query(a, {"diff", "--name-only", "--diff-filter=U", "-z"}, &conflicted);
+    const std::vector<wxString> cf = git::SplitNul(conflicted);
+    CHECK(cf.size() == 1 && !cf.empty() && cf[0] == "a.txt");
+    CHECK(git::FirstConflictLine(a + "/a.txt") == 1);
+
+    for (const char* v : vars) wxUnsetEnv(v);
+}
+
 int main(int argc, char** argv) {
     EnsureUtf8Locale();  // sama seperti aplikasi: literal UTF-8 → wxString
     wxInitializer init(argc, argv);
@@ -490,6 +701,8 @@ int main(int argc, char** argv) {
     TestFileIO();
     TestStdinFeeder();
     TestAuthStatus();
+    TestGitParsers();
+    TestGitIntegration();
     wxFileName::Rmdir(g_tmp, wxPATH_RMDIR_RECURSIVE);
     std::printf("%d lulus, %d gagal\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

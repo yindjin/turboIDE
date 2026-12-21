@@ -10,6 +10,7 @@
 #include <wx/frame.h>
 #include <wx/timer.h>
 
+#include <functional>
 #include <memory>
 #include <vector>
 #include <string>
@@ -95,6 +96,21 @@ private:
     void JumpTo(const ErrorLoc& loc);
     void SetJavaTool(JavaTool tool);
 
+    // Git (MainFrameGit.cpp): git CLI terpasang, dijalankan lewat Runner → panel Output.
+    void BindGitEvents();
+    void RefreshGit();  // repo & branch dibaca dari .git (tanpa proses), ke status bar
+    wxString GitBaseDir() const;
+    bool GitReady(bool needRepo);
+    bool SaveForGit();
+    bool PreparePush(bool willCommit, std::vector<BuildStep>* steps);
+    void RunGit(const wxString& label, std::vector<BuildStep> steps, std::function<void(bool)> after = {});
+    void OnGitInit();
+    void OnGitClone();
+    void OnGitCommit();
+    void OnGitPull();
+    void OnGitPush();
+    void OnGitBranch();
+
     // Find / replace
     void ShowFind(bool replace);
     bool FindText(const wxString& what, int flags, bool quiet = false);
@@ -138,4 +154,6 @@ private:
     void FinishBuildSelfTest(bool ok);
     bool m_checkingFiles = false;
     bool m_closing = false;
+    wxString m_gitRoot;  // repo yang memuat proyek / file aktif ("" = bukan repo)
+    bool m_gitBusy = false;
 };

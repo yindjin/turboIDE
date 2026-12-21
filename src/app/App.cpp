@@ -1,4 +1,5 @@
 #include "app/MainFrame.h"
+#include "git/GitDialogs.h"
 #include "theme/Theme.h"
 #include "util/Config.h"
 #include "util/Paths.h"
@@ -108,6 +109,22 @@ public:
         SetVendorName("turboIDE");
         config::Init();
 
+        // Tema awal: pilihan terakhir, atau ikut mode OS.
+        const wxString pref = config::Str("ui/theme");
+        const bool dark = pref == "dark" ? true : pref == "light" ? false : wxSystemSettings::GetAppearance().IsDark();
+        theme::SetDark(dark);
+#if wxCHECK_VERSION(3, 3, 0)
+        SetAppearance(dark ? Appearance::Dark : Appearance::Light);  // MSW: harus sebelum jendela dibuat
+#endif
+
+        // git/ssh menjalankan turboIDE sebagai askpass (git::Env): cukup dialog
+        // pertanyaannya, tanpa jendela utama, lalu keluar dengan jawaban di stdout.
+        wxString askpass;
+        if (wxGetEnv("TURBOIDE_ASKPASS", &askpass) && askpass == "1") {
+            const int rc = RunGitAskpass(argc > 1 ? wxString(argv[1]) : wxString());
+            std::exit(rc);
+        }
+
         wxArrayString files;
         long selftest = 0;
         for (int i = 1; i < argc; ++i) {
@@ -158,13 +175,6 @@ public:
         }
 #endif
 
-        // Tema awal: pilihan terakhir, atau ikut mode OS.
-        const wxString pref = config::Str("ui/theme");
-        const bool dark = pref == "dark" ? true : pref == "light" ? false : wxSystemSettings::GetAppearance().IsDark();
-        theme::SetDark(dark);
-#if wxCHECK_VERSION(3, 3, 0)
-        SetAppearance(dark ? Appearance::Dark : Appearance::Light);  // MSW: harus sebelum jendela dibuat
-#endif
         m_frame = new MainFrame(files);
         m_frame->Show();
         if (!m_pending.empty()) {

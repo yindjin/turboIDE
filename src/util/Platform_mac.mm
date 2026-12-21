@@ -40,11 +40,56 @@ bool ChooseFilesOrFolders(wxWindow*, const wxString& message, const wxString& st
     }
 }
 
+static bool WritePng(CGImageRef img, const wxString& path) {
+    NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
+    NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    return [png writeToFile:[NSString stringWithUTF8String:path.utf8_str()] atomically:YES];
+}
+
+// Render pohon layer jendela milik sendiri — bukan tangkapan layar, jadi tanpa izin
+// Screen Recording. Kontrol native (tombol, label, menu) di macOS 26 menggambar ke
+// layer-nya sendiri sehingga tidak ikut lewat cacheDisplayInRect.
+static bool SnapshotLayers(NSWindow* win, NSView* view, const wxString& path) {
+    [view displayIfNeeded];
+    CALayer* layer = view.layer;
+    if (!layer) return false;
+    const CGFloat scale = win ? win.backingScaleFactor : 2.0;
+    const NSSize sz = view.bounds.size;
+    const size_t w = (size_t)ceil(sz.width * scale), h = (size_t)ceil(sz.height * scale);
+    if (w == 0 || h == 0) return false;
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, 0, cs,
+                                             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return false;
+    __block CGColorRef bg = NULL;  // latar jendela digambar frame view, bukan content view
+    NSAppearance* ap = win ? win.effectiveAppearance : NSApp.effectiveAppearance;
+    [ap performAsCurrentDrawingAppearance:^{
+      bg = CGColorRetain([NSColor windowBackgroundColor].CGColor);
+    }];
+    CGContextSetFillColorWithColor(ctx, bg);
+    CGColorRelease(bg);
+    CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+    CGContextScaleCTM(ctx, scale, scale);
+    if (view.isFlipped) {  // CGBitmapContext: y ke atas
+        CGContextTranslateCTM(ctx, 0, sz.height);
+        CGContextScaleCTM(ctx, 1, -1);
+    }
+    [layer renderInContext:ctx];
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    const bool ok = img && WritePng(img, path);
+    if (img) CGImageRelease(img);
+    return ok;
+}
+
 bool SnapshotWindow(wxWindow* w, const wxString& pngPath) {
     @autoreleasepool {
         NSView* view = (NSView*)w->GetHandle();
         if (!view) return false;
-        if (view.window) view = view.window.contentView;
+        NSWindow* win = view.window;
+        if (win) view = win.contentView;
+        if (SnapshotLayers(win, view, pngPath)) return true;  // juga menangkap kontrol native (dialog)
         NSRect r = view.bounds;
         NSBitmapImageRep* rep = [view bitmapImageRepForCachingDisplayInRect:r];
         if (!rep) return false;
@@ -57,6 +102,22 @@ bool SnapshotWindow(wxWindow* w, const wxString& pngPath) {
 static void SetLayerFormat(NSView* v) {
     if (v.layer) v.layer.contentsFormat = kCAContentsFormatRGBA8Uint;
     for (NSView* c in v.subviews) SetLayerFormat(c);
+}
+
+void TightenCheckList(wxWindow* list) {
+    NSView* v = (NSView*)list->GetHandle();
+    if (![v isKindOfClass:[NSScrollView class]]) return;
+    NSTableView* tv = (NSTableView*)((NSScrollView*)v).documentView;
+    if (![tv isKindOfClass:[NSTableView class]]) return;
+    if (@available(macOS 11.0, *)) tv.style = NSTableViewStylePlain;
+    tv.intercellSpacing = NSMakeSize(6, tv.intercellSpacing.height);
+    [tv sizeLastColumnToFit];
+}
+
+void BringToFront() {
+    // Proses askpass dijalankan git, bukan oleh pengguna: tanpa ini dialognya muncul
+    // di belakang jendela turboIDE.
+    [NSApp activateIgnoringOtherApps:YES];
 }
 
 void FlattenWindowLayers(wxWindow* topLevel) {

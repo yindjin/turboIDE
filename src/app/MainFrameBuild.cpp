@@ -22,7 +22,7 @@
 #include <string>
 
 void MainFrame::DoBuild(BuildAction action) {
-    if (m_runner->Running()) {
+    if (m_runner->Running() || m_gitBusy) {
         m_status->SetMessage("Masih ada proses berjalan — tekan Stop dulu.", StatusBar::ToneError);
         return;
     }
