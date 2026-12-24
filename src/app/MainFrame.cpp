@@ -152,6 +152,9 @@ MainFrame::MainFrame(const wxArrayString& files)
     : wxFrame(nullptr, wxID_ANY, "turboIDE", wxDefaultPosition, wxDefaultSize), m_history(10) {
     SetSize(FromDIP(wxSize(1240, 800)));
     SetMinSize(FromDIP(wxSize(640, 420)));
+#ifndef __WXOSX__
+    platform::SetWindowIcon(this);
+#endif
     m_ps = ProjectSettings::Load(wxEmptyString);
     BuildMenus();
     BuildLayout();

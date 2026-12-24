@@ -37,7 +37,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev libcurl4-openssl-dev xvfb dpkg-dev file
+          sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev libcurl4-openssl-dev xvfb dpkg-dev file \
+            libarchive-tools zstd squashfs-tools fuse3  # paket pacman & AppImage
 
       - name: Dependencies (macOS)
         if: runner.os == 'macOS'
@@ -131,6 +132,28 @@ jobs:
       - name: Package
         run: bash .github/scripts/package.sh
 
+      - name: AppImage self-test (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: |
+          rc=0; xvfb-run -a -s "-screen 0 1280x1024x24" dist/turboIDE-*.AppImage --selftest-editor > appimage.log 2>&1 || rc=$?
+          cat appimage.log; bash .github/scripts/report.sh "AppImage Linux" $rc appimage.log; exit $rc
+
+      # Paket dipasang di sistem bersih lalu dijalankan: paket yang ditolak pacman/apt atau
+      # dependency yang kurang ketahuan di sini, bukan di komputer pengguna. Container hanya
+      # diberi dist/ & skripnya: .git memuat token yang bisa menulis ke repo.
+      - name: Install test (CachyOS & Ubuntu containers)
+        if: runner.os == 'Linux'
+        timeout-minutes: 20
+        run: |
+          for img in cachyos/cachyos ubuntu:24.04; do
+            rc=0
+            docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/.github/scripts/test-install.sh:/test-install.sh:ro" \
+              "$img" bash /test-install.sh > install.log 2>&1 || rc=$?
+            cat install.log; bash .github/scripts/report.sh "Pasang di ${img%%:*}" $rc install.log
+            [ $rc = 0 ] || exit $rc
+          done
+
       - name: Report errors
         if: failure()
         run: bash .github/scripts/annotate.sh configure.log build.log test.log
@@ -171,11 +194,12 @@ jobs:
         run: |
           ver=$(ls dist | sed -n 's/^turboIDE-\([0-9][0-9.]*\)-.*/\1/p' | head -1)
           complete=yes
-          for f in windows-x64-setup.exe macos-universal.dmg linux-amd64.deb linux-x86_64.tar.gz; do
+          for f in windows-x64-setup.exe macos-universal.dmg linux-amd64.deb linux-x86_64.tar.gz \
+                   cachyos-arch-x86_64.pkg.tar.zst x86_64.AppImage; do
             [ -f "release/turboIDE-$ver-$f" ] || complete=no
           done
           if [ "$complete" = yes ]; then echo "release/ sudah lengkap untuk v$ver — dilewati"; exit 0; fi
-          rm -rf release && mkdir release && cp dist/* release/
+          rm -rf release && mkdir release && cp dist/* release/ && chmod +x release/*.AppImage
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add release
@@ -198,5 +222,6 @@ jobs:
           awk -v h="## $ver" '$0 == h { f = 1; next } /^## / { f = 0 } f' docs/catatan-rilis.md > notes.md
           [ -s notes.md ] || echo "turboIDE $ver" > notes.md
           cat notes.md
+          # --latest: pembaruan AppImage di CachyOS Package Installer mengikuti rilis "Latest".
           gh release create "v$ver" release/* -R "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
-            --title "turboIDE $ver" --notes-file notes.md
+            --latest --title "turboIDE $ver" --notes-file notes.md

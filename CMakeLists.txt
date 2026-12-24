@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 # macOS 11+ (harus diset sebelum project()); berlaku juga untuk wxWidgets.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS")
-project(turboIDE VERSION 1.1.0 LANGUAGES C CXX)
+project(turboIDE VERSION 1.1.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,6 +32,7 @@ if(TURBO_FETCH_WX)
   set(wxBUILD_SAMPLES OFF CACHE STRING "" FORCE)
   set(wxBUILD_TESTS OFF CACHE STRING "" FORCE)
   set(wxBUILD_DEMOS OFF CACHE BOOL "" FORCE)
+  set(wxBUILD_INSTALL OFF CACHE BOOL "" FORCE)  # header & lib wx jangan ikut masuk paket Linux
   set(wxBUILD_PRECOMP OFF CACHE STRING "" FORCE)
   if(MSVC)
     set(wxBUILD_USE_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
@@ -100,10 +101,13 @@ set(TURBO_SOURCES
   third_party/yyjson/yyjson.c
 )
 if(APPLE)
-  list(APPEND TURBO_SOURCES src/util/Platform_mac.mm)
+  list(APPEND TURBO_SOURCES src/util/Platform_mac.mm resources/macos/turboIDE.icns)
+  set_source_files_properties(resources/macos/turboIDE.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
 if(WIN32)
   list(APPEND TURBO_SOURCES resources/windows/turboide.rc resources/windows/turboide.manifest)
+  set_source_files_properties(resources/windows/turboide.rc PROPERTIES
+    OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/resources/windows/turboide.ico)
 endif()
 
 add_executable(turboIDE WIN32 MACOSX_BUNDLE ${TURBO_SOURCES})
@@ -152,8 +156,10 @@ file(WRITE "${CMAKE_BINARY_DIR}/VERSION" "${PROJECT_VERSION}")
 if(UNIX AND NOT APPLE)
   install(TARGETS turboIDE RUNTIME DESTINATION bin)
   install(FILES resources/linux/turboide.desktop DESTINATION share/applications)
+  install(DIRECTORY resources/linux/icons DESTINATION share)
   install(FILES resources/THIRD_PARTY_NOTICES.txt DESTINATION share/doc/turboide)
   # Paket Linux: cd build && cpack → .deb + .tar.gz
+  # (paket pacman & AppImage dibuat dari .tar.gz: .github/scripts/)
   set(CPACK_GENERATOR "DEB;TGZ")
   set(CPACK_PACKAGE_NAME "turboide")
   set(CPACK_PACKAGE_VENDOR "turboIDE")
@@ -164,6 +170,7 @@ if(UNIX AND NOT APPLE)
   set(CPACK_DEBIAN_PACKAGE_MAINTAINER "turboIDE")
   set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
   set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS "libsecret-1-0")  # dibuka saat jalan, tidak terlihat shlibdeps
   set(CPACK_STRIP_FILES ON)
   include(CPack)
 endif()
@@ -175,6 +182,7 @@ endif()
 # ---------------------------------------------------------------------------
 file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/dist" TURBO_DIST_DIR)
 file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/resources/THIRD_PARTY_NOTICES.txt" TURBO_NOTICES)
+file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/resources/windows/turboide.ico" TURBO_ICON)
 set(TURBO_ISS_ASSOC "")
 foreach(ext java py pyw php html htm js mjs cjs rs dart sql yaml yml json jsonc txt md)
   string(APPEND TURBO_ISS_ASSOC

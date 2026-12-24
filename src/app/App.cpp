@@ -27,6 +27,9 @@
 #ifndef __WXMSW__
 extern "C" {
 static void OnSigPipe(int) {}  // handler yang ditangkap kembali ke default saat exec
+#ifdef __WXGTK__
+void g_set_prgname(const char*);  // GLib
+#endif
 }
 #endif
 
@@ -92,6 +95,12 @@ void SetAppExitCode(int code) { g_exitCode = code; }
 
 class TurboApp : public wxApp {
 public:
+#ifdef __WXGTK__
+    // KDE & GNOME mencari "<nama program>.desktop" untuk ikon jendela, dan huruf besar-kecilnya
+    // harus sama. Bawaan GTK adalah nama file ("turboIDE"). Diset sebelum GTK dimulai.
+    TurboApp() { g_set_prgname("turboide"); }
+#endif
+
     bool OnInit() override {
         EnsureUtf8Locale();  // setelah GTK init (yang memanggil setlocale sendiri)
 #ifndef __WXMSW__

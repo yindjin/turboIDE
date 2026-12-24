@@ -7,6 +7,8 @@
 #include <wx/dcmemory.h>
 #include <wx/filename.h>
 #include <wx/image.h>
+#include <wx/stdpaths.h>
+#include <wx/toplevel.h>
 #include <wx/window.h>
 #include <wx/utils.h>
 
@@ -16,6 +18,12 @@
 #endif
 
 namespace {
+
+#ifndef __WXOSX__
+void NeedPng() {
+    if (!wxImage::FindHandler(wxBITMAP_TYPE_PNG)) wxImage::AddHandler(new wxPNGHandler);
+}
+#endif
 
 #if !defined(__WXMSW__) && !defined(__WXOSX__)
 wxString FindInPath(const wxString& exe) {
@@ -75,6 +83,21 @@ void RevealInFileManager(const wxString& path) {
 #endif
 }
 
+void SetWindowIcon(wxTopLevelWindow* w) {
+#ifdef __WXMSW__
+    w->SetIcons(wxIconBundle("turboide", nullptr));  // turboide.rc
+#else
+    // Untuk X11: di Wayland, desktop mengambil ikonnya sendiri lewat turboide.desktop.
+    const wxString png = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath() +
+                         "/../share/icons/hicolor/64x64/apps/turboide.png";
+    if (!wxFileExists(png)) return;  // dijalankan dari folder build
+    NeedPng();
+    wxIcon icon;
+    icon.CopyFromBitmap(wxBitmap(wxImage(png, wxBITMAP_TYPE_PNG)));
+    w->SetIcon(icon);
+#endif
+}
+
 bool SnapshotWindow(wxWindow* w, const wxString& pngPath) {
     wxClientDC src(w);
     wxSize sz = w->GetClientSize();
@@ -82,7 +105,7 @@ bool SnapshotWindow(wxWindow* w, const wxString& pngPath) {
     wxMemoryDC mem(bmp);
     mem.Blit(0, 0, sz.x, sz.y, &src, 0, 0);
     mem.SelectObject(wxNullBitmap);
-    if (!wxImage::FindHandler(wxBITMAP_TYPE_PNG)) wxImage::AddHandler(new wxPNGHandler);
+    NeedPng();
     return bmp.SaveFile(pngPath, wxBITMAP_TYPE_PNG);
 }
 

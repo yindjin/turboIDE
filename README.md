@@ -1,3 +1,5 @@
+<p align="center"><img src="logo/turboIDE-transparant.png" alt="Logo turboIDE" width="480"></p>
+
 # turboIDE
 
 > **Buka, tulis, compile, jalan. Itu saja.**
@@ -5,24 +7,41 @@
 IDE native yang ringan untuk macOS, Windows, dan Linux — C++17 + wxWidgets + Scintilla.
 Tanpa Electron, tanpa JVM, tanpa LSP, tanpa proses latar.
 
-## Unduh & pasang (v1.1.0)
+## Unduh & pasang (v1.1.1)
 
 File siap pakai ada di folder [`release/`](release/) dan di halaman [Releases](https://github.com/yindjin/turboIDE/releases):
 
 | OS | File | Cara pasang |
 |---|---|---|
-| Windows 10/11 x64 | `turboIDE-1.1.0-windows-x64-setup.exe` | jalankan installer (bisa tanpa admin) |
-| macOS 11+ (Intel & Apple Silicon) | `turboIDE-1.1.0-macos-universal.dmg` | buka DMG, seret turboIDE ke Applications |
-| Linux x64 (Debian/Ubuntu) | `turboIDE-1.1.0-linux-amd64.deb` | `sudo apt install ./turboIDE-1.1.0-linux-amd64.deb` |
-| Linux x64 (lainnya) | `turboIDE-1.1.0-linux-x86_64.tar.gz` | ekstrak, jalankan `bin/turboIDE` (butuh GTK3) |
+| Windows 10/11 x64 | `turboIDE-1.1.1-windows-x64-setup.exe` | jalankan installer (bisa tanpa admin) |
+| macOS 11+ (Intel & Apple Silicon) | `turboIDE-1.1.1-macos-universal.dmg` | buka DMG, seret turboIDE ke Applications |
+| Linux x64 (Debian/Ubuntu) | `turboIDE-1.1.1-linux-amd64.deb` | `sudo apt install ./turboIDE-1.1.1-linux-amd64.deb` |
+| CachyOS, tanpa terminal | `turboIDE-1.1.1-x86_64.AppImage` | lewat [Package Installer](#cachyos-lewat-package-installer) |
+| CachyOS / Arch Linux x64 | `turboIDE-1.1.1-cachyos-arch-x86_64.pkg.tar.zst` | `sudo pacman -U ./turboIDE-1.1.1-cachyos-arch-x86_64.pkg.tar.zst` |
+| Linux x64 (lainnya) | `turboIDE-1.1.1-linux-x86_64.tar.gz` | ekstrak, jalankan `bin/turboIDE` (butuh GTK3) |
+
+Di Linux, `apt` dan `pacman` memasang library yang dibutuhkan sekalian. Update: unduh versi baru lalu jalankan
+perintah yang sama. Copot: `sudo apt remove turboide` atau `sudo pacman -R turboide`.
 
 Binary belum ditandatangani sertifikat developer, jadi saat pertama kali dibuka:
 Windows SmartScreen → *More info → Run anyway*; macOS → klik kanan turboIDE → *Open*
 (atau `xattr -dr com.apple.quarantine /Applications/turboIDE.app`).
 `SHA256SUMS.txt` berisi checksum semua file.
 
+### CachyOS lewat Package Installer
+
+1. Buka **CachyOS Package Installer** → **Settings** (*Pengaturan*) → nyalakan **AppImage**. Cukup sekali.
+2. Di halaman **AppImage**, klik **From GitHub…** (*Dari GitHub…*), isi `https://github.com/yindjin/turboIDE`,
+   klik **Look up** (*Cari*), lalu **Download and add** (*Unduh dan tambahkan*). Kalau file `.AppImage`-nya sudah
+   diunduh, klik **Add AppImage…** (*Tambah AppImage…*) dan pilih file itu.
+3. turboIDE muncul di menu aplikasi. Versi baru nanti ditawarkan di halaman yang sama, dan di situ juga mencopotnya.
+
+AppImage memakai GTK3 dari sistem (sudah ada di semua edisi desktop CachyOS) dan tidak butuh paket `fuse2`,
+jadi tawaran *Install fuse2* di halaman itu boleh diabaikan. Proses pembukanya memakai ±7 MB RAM selama turboIDE
+berjalan; paket pacman tidak punya tambahan ini.
+
 **Panduan penggunaan** (PDF, Bahasa Indonesia, dengan screenshot): [`docs/panduan-turboIDE.pdf`](docs/panduan-turboIDE.pdf)
-— ikut juga di `release/` sebagai `turboIDE-1.1.0-panduan.pdf`. Perubahan tiap versi: [`docs/catatan-rilis.md`](docs/catatan-rilis.md).
+— ikut juga di `release/` sebagai `turboIDE-1.1.1-panduan.pdf`. Perubahan tiap versi: [`docs/catatan-rilis.md`](docs/catatan-rilis.md).
 
 ## Build & jalankan
 
@@ -59,10 +78,16 @@ ke menu *Open with* untuk file kode (tanpa mengambil alih aplikasi default), dan
 ### Rilis
 
 Versi ada di `project(turboIDE VERSION …)` di `CMakeLists.txt`. Setiap push ke `master`, CI membangun
-ketiga OS; bila semuanya lulus dan `release/` belum berisi versi tersebut, CI meng-commit paket-paketnya
-ke folder `release/` (sekali per versi). Push tag `v*` juga membuat GitHub Release berisi file yang sama.
+ketiga OS, lalu memasang dan menjalankan paket Linux-nya di container CachyOS dan Ubuntu. Bila semuanya lulus dan
+`release/` belum berisi versi tersebut, CI meng-commit paket-paketnya ke folder `release/`, lalu membuat tag
+`v<versi>` dan GitHub Release berisi file yang sama (sekali per versi).
 
 Uji unit: `cmake -S . -B build -DTURBO_TESTS=ON && cmake --build build && ctest --test-dir build`.
+
+### Ikon
+
+Ikon untuk Windows, macOS, dan Linux di `resources/` dibuat dari `logo/turboIDE-icon.png`. Kalau logonya berubah:
+`pip install pillow numpy`, lalu `python3 logo/buat-ikon.py`.
 
 ## Fitur
 

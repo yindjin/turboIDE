@@ -2,12 +2,15 @@
 #include <wx/arrstr.h>
 #include <wx/string.h>
 
+class wxTopLevelWindow;
 class wxWindow;
 
 // Sedikit integrasi OS yang tidak disediakan wxWidgets secara langsung.
 namespace platform {
 bool MoveToTrash(const wxString& path, wxString* err);  // false → pemanggil boleh menawarkan hapus permanen
 void RevealInFileManager(const wxString& path);
+// Windows/Linux: ikon di judul jendela, taskbar, dan dialog About (macOS memakai ikon di bundle .app).
+void SetWindowIcon(wxTopLevelWindow* w);
 bool OpenTerminalWith(const wxString& command, const wxString& cwd, wxString* err);
 wxString ShellQuote(const wxString& s);  // kutip aman untuk sh (POSIX)
 // Render jendela milik sendiri ke PNG (uji visual/CI; tidak butuh izin screen recording).

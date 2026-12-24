@@ -3,6 +3,7 @@
 #   Windows → turboIDE-<v>-windows-x64-setup.exe (Inno Setup)
 #   macOS   → turboIDE-<v>-macos-<arch>.dmg
 #   Linux   → turboIDE-<v>-linux-amd64.deb + turboIDE-<v>-linux-x86_64.tar.gz
+#             + turboIDE-<v>-cachyos-arch-x86_64.pkg.tar.zst (pacman) + turboIDE-<v>-x86_64.AppImage
 set -euo pipefail
 ver=$(cat build/VERSION)
 mkdir -p dist
@@ -26,7 +27,13 @@ case "$os" in
     ;;
   Linux)
     (cd build && cpack)
-    cp "build/turboIDE-$ver-linux-amd64.deb" "build/turboIDE-$ver-linux-x86_64.tar.gz" dist/
+    tgz=build/turboIDE-$ver-linux-x86_64.tar.gz
+    if tar -tzf "$tgz" | grep -vE '^[^/]+/(bin/(turboIDE)?|share/((applications|doc|icons)/.*)?)?$'; then
+      echo "File di atas tidak boleh ada di paket Linux" >&2; exit 1
+    fi
+    cp "build/turboIDE-$ver-linux-amd64.deb" "$tgz" dist/
+    bash .github/scripts/pacman-package.sh "$tgz" "$ver" "dist/turboIDE-$ver-cachyos-arch-x86_64.pkg.tar.zst"
+    bash .github/scripts/appimage.sh "$tgz" "$ver" "dist/turboIDE-$ver-x86_64.AppImage"
     ;;
   *) echo "OS tidak dikenal: $os" >&2; exit 1 ;;
 esac
