@@ -1,5 +1,7 @@
-9a555c4750247b70c4e4e6b90883dc1c016938ee27669302886f72f0fdec934b  turboIDE-1.1.0-linux-amd64.deb
-3017cbb44aa7f75757c2409718e62c2befd04080f6fd92ee06782122b8a5bf60  turboIDE-1.1.0-linux-x86_64.tar.gz
-c3442427af073d3ce3bcdca3450a08c3cb6e4d1ca3edbfa4bf595975390789d1  turboIDE-1.1.0-macos-universal.dmg
-b8fc6ca0bd21a7343cfae07ade6251c222cfa38879052f352f841aa01db5c3c5  turboIDE-1.1.0-panduan.pdf
-b802b0ec95e5e2d6bedfb425befabfffc3238e5feb4e64eb433fa1c0b72b83aa  turboIDE-1.1.0-windows-x64-setup.exe
+624e7fd0e7ff9a2abc99ced66479ce393efdd3bb3caafa6d58c85880c257d04e  turboIDE-1.1.1-cachyos-arch-x86_64.pkg.tar.zst
+c4777a729e09106c6415416cee81555a8f3ad11f1a89db857b1d60f7bba79451  turboIDE-1.1.1-linux-amd64.deb
+d032ccca2bd60b803b2e45960266b2514b420ab5ebd7fa3c4d3b8e80b1b370a2  turboIDE-1.1.1-linux-x86_64.tar.gz
+f45d9e20de072f63af2a78ad17a16d0e1cbadb8ebb0867ef9ce8f2bdb90ea518  turboIDE-1.1.1-macos-universal.dmg
+2fc57bae232dbaff586fce4b80809629d1987608e242a90392af49397911bcba  turboIDE-1.1.1-panduan.pdf
+da812f676ca496d1acd6328bd47536a0273572d7b5982fa393328e0cfff64bdc  turboIDE-1.1.1-windows-x64-setup.exe
+857c765f52b1ff32436656b61490d1abd19a79adbe70ca27de6e7c32aa00ef8a  turboIDE-1.1.1-x86_64.AppImage
