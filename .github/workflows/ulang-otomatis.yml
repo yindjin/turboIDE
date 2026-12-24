@@ -1,0 +1,37 @@
+# GitHub kadang tidak memberi mesin untuk sebuah job: batal setelah antre ±15 menit tanpa menjalankan
+# satu langkah pun ("The job was not acquired by Runner…"). Job seperti itu diulang sampai dapat;
+# build.yml memilih jenis mesin Mac lain di tiap percobaan. Kegagalan sungguhan tidak diulang.
+name: ulang otomatis
+
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  ulang:
+    # Hanya untuk commit terbaru di branch utama. 16 percobaan ≈ 4 jam.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_sha == github.sha &&
+      github.event.workflow_run.run_attempt < 16
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ulangi job yang tidak mendapat mesin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          api="repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100"
+          failed=$(gh api "$api" --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name')
+          no_machine=$(gh api "$api" --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .name')
+          if [ -n "$failed" ] || [ -z "$no_machine" ]; then
+            echo "Tidak diulang. Gagal sungguhan: ${failed:-tidak ada}"; exit 0
+          fi
+          echo "Percobaan $ATTEMPT tidak mendapat mesin: $no_machine"
+          gh run rerun "$RUN_ID" --failed

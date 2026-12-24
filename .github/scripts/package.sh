@@ -21,8 +21,13 @@ case "$os" in
     stage=$(mktemp -d)
     cp -R "$app" "$stage/"
     ln -s /Applications "$stage/Applications"
-    hdiutil create -quiet -volname "turboIDE $ver" -srcfolder "$stage" -ov -format UDZO \
-      "dist/turboIDE-$ver-macos-$arch.dmg"
+    # Pemindai macOS (XProtect) kadang masih membuka aplikasinya ("Resource busy"), jadi coba lagi.
+    for try in 1 2 3 4 5; do
+      hdiutil create -quiet -volname "turboIDE $ver" -srcfolder "$stage" -ov -format UDZO \
+        "dist/turboIDE-$ver-macos-$arch.dmg" && break
+      [ "$try" -lt 5 ] || exit 1
+      sleep 10
+    done
     rm -rf "$stage"
     ;;
   Linux)
