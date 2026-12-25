@@ -51,6 +51,10 @@ private:
 
 }  // namespace
 
+wxString LoginArguments(AiProvider p) {
+    return p == AiProvider::Claude ? "auth login" : p == AiProvider::OpenAI ? "login" : "";
+}
+
 int ParseStatus(AiProvider p, int exitCode, const std::string& output, wxString* detail) {
     switch (p) {
         case AiProvider::Claude: {  // {"loggedIn": true, "authMethod": "claude.ai", …}

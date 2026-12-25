@@ -18,12 +18,14 @@ struct Document {
     int eol = 0;
     bool useTabs = false;
     int indent = 4;
+    int tabWidth = 0;       // lebar satu tab bila berbeda dari `indent`; 0 = sama
     bool loaded = false;
     bool modified = false;
     bool large = false;     // > 20 MB: tanpa lexer & folding
     bool readOnly = false;  // > 200 MB
     wxDateTime mtime;          // waktu & ukuran di disk saat terakhir dibaca/disimpan:
     long long diskSize = -1;   //   dipakai untuk mendeteksi perubahan dari program lain
+    bool reloadFailed = false;  // versi di disk gagal dimuat ulang otomatis: jangan dicoba tiap detik
     int caret = 0, anchor = 0, firstLine = 0, xOffset = 0;
     int pendingLine = -1;
 

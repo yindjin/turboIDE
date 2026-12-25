@@ -5,9 +5,23 @@
 #include <wx/stc/stc.h>
 #include <wx/strconv.h>
 
-#ifndef __WXMSW__
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#else
+#include <sys/stat.h>
 #include <climits>
 #include <cstdlib>
+#endif
+
+#ifndef __WXMSW__
+static long long MTimeNs(const struct stat& st) {
+#ifdef __APPLE__
+    const struct timespec& t = st.st_mtimespec;
+#else
+    const struct timespec& t = st.st_mtim;
+#endif
+    return static_cast<long long>(t.tv_sec) * 1000000000LL + t.tv_nsec;
+}
 #endif
 
 const char* EncodingName(Encoding e) {
@@ -56,8 +70,27 @@ int DetectEol(const char* p, size_t n) {
 }
 
 wxDateTime FileMTime(const wxString& path) {
+#ifdef __WXMSW__
     wxFileName fn(path);
     return fn.FileExists() ? fn.GetModificationTime() : wxDateTime();
+#else
+    // Sampai milidetik (wx membulatkan ke detik): agent AI bisa mengubah file dua kali dalam sedetik.
+    struct stat st;
+    if (stat(path.fn_str(), &st) != 0 || !S_ISREG(st.st_mode)) return wxDateTime();
+    return wxDateTime(wxLongLong(MTimeNs(st) / 1000000));
+#endif
+}
+
+long long DirStamp(const wxString& path) {
+#ifdef __WXMSW__
+    // Ditanyakan ke folder itu sendiri; salinan di folder induknya (FindFirstFile) bisa terlambat.
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!::GetFileAttributesExW(path.wc_str(), GetFileExInfoStandard, &a)) return -1;
+    return static_cast<long long>(a.ftLastWriteTime.dwHighDateTime) << 32 | a.ftLastWriteTime.dwLowDateTime;
+#else
+    struct stat st;
+    return stat(path.fn_str(), &st) == 0 ? MTimeNs(st) : -1;
+#endif
 }
 
 long long FileSize(const wxString& path) {

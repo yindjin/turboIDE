@@ -2,9 +2,7 @@
 
 #include "ai/ApiBackend.h"
 #include "ai/AuthStatus.h"
-#include "ai/CliBackend.h"
 #include "build/Toolchains.h"
-#include "util/Platform.h"
 #include "ui/Label.h"
 #include "util/Secrets.h"
 
@@ -16,7 +14,6 @@
 #include <wx/statbox.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
-#include <wx/timer.h>
 #include <wx/utils.h>
 
 #include <memory>
@@ -33,19 +30,17 @@ const char* AccountName(AiProvider p) {
     return "";
 }
 
-wxString AccountHint(AiProvider p, bool directLogin) {
+wxString AccountHint(AiProvider p) {
     switch (p) {
         case AiProvider::Claude:
-            return directLogin ? "Untuk langganan Claude Pro/Max. Browser langsung membuka halaman login claude.ai; "
-                                 "begitu selesai, turboIDE otomatis memakai akun itu."
-                               : "Untuk langganan Claude Pro/Max. Di terminal yang terbuka ketik /login, lalu ikuti "
-                                 "browser; begitu selesai, turboIDE otomatis memakai akun itu.";
+            return "Untuk langganan Claude Pro/Max. Claude Code berjalan di AI box persis seperti di terminal; tombol "
+                   "Login membuka halaman claude.ai di browser.";
         case AiProvider::OpenAI:
-            return "Untuk langganan ChatGPT Plus/Pro. Browser langsung membuka halaman Sign in with ChatGPT; "
-                   "begitu selesai, turboIDE otomatis memakai akun itu.";
+            return "Untuk langganan ChatGPT Plus/Pro. Codex berjalan di AI box persis seperti di terminal; tombol Login "
+                   "membuka halaman Sign in with ChatGPT di browser.";
         case AiProvider::Gemini:
-            return "Untuk akun Google. Di terminal yang terbuka pilih 'Login with Google' (atau ketik /auth), "
-                   "selesaikan di browser, lalu ketik /quit.";
+            return "Untuk akun Google. Gemini CLI berjalan di AI box persis seperti di terminal; pilih 'Login with "
+                   "Google' saat ia menanyakannya.";
     }
     return "";
 }
@@ -66,11 +61,9 @@ public:
         // ① Akun langganan: login di browser lewat CLI resmi vendor, tanpa API key.
         const wxString cli = ProviderCli(p);
         m_cliExe = toolchains::Find(cli);
-        const wxString loginCmd = CliBackend::LoginCommand(p);
         auto* accBox = new wxStaticBoxSizer(wxVERTICAL, this, "Akun langganan — tanpa API key (paling mudah)");
         wxWindow* accParent = accBox->GetStaticBox();
-        accBox->Add(text(accParent, AccountHint(p, p != AiProvider::Claude || loginCmd.EndsWith(" auth login"))), 0,
-                    wxALL, gap / 2);
+        accBox->Add(text(accParent, AccountHint(p)), 0, wxALL, gap / 2);
         auto* accRow = new wxBoxSizer(wxHORIZONTAL);
         auto* login = new wxButton(accParent, wxID_ANY, NoMnemonic(wxString("Login dengan ") + AccountName(p)));
         m_useAccount = new wxButton(accParent, wxID_ANY, "Pakai akun ini");
@@ -85,7 +78,7 @@ public:
                                                      : "CLI: " + m_cliExe),
                     0, wxALL, gap / 2);
         accBox->Add(text(accParent, "Token akun disimpan oleh CLI resmi itu sendiri; turboIDE tidak membaca, menyalin, "
-                                    "atau menyimpannya. Logout akun: jalankan logout di CLI-nya."),
+                                    "atau menyimpannya. Logout akun: ketik /logout (claude) atau codex logout."),
                     0, wxALL, gap / 2);
         top->Add(accBox, 0, wxEXPAND | wxALL, gap);
 
@@ -112,25 +105,20 @@ public:
         top->Add(apiBox, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
 
         AiMode mode = ModeOf(p);
-        wxString now = mode == AiMode::ApiKey ? "API key" : mode == AiMode::Cli ? "akun via CLI resmi" : "belum login";
+        wxString now = mode == AiMode::ApiKey ? wxString("API key") : m_cliExe.empty() ? wxString("belum diatur") : cli + " (akun)";
         auto* bottom = new wxBoxSizer(wxHORIZONTAL);
-        auto* logout = new wxButton(this, wxID_ANY, "Logout");
-        logout->Enable(mode != AiMode::None);
+        auto* forget = new wxButton(this, wxID_ANY, "Hapus API key");
+        forget->Enable(mode == AiMode::ApiKey);
         bottom->Add(new wxStaticText(this, wxID_ANY, NoMnemonic("Mode aktif: " + now)), 1, wxALIGN_CENTER_VERTICAL);
-        bottom->Add(logout, 0, wxRIGHT, gap);
+        bottom->Add(forget, 0, wxRIGHT, gap);
         bottom->Add(new wxButton(this, wxID_CANCEL, "Tutup"), 0);
         top->Add(bottom, 0, wxEXPAND | wxALL, gap);
         SetSizerAndFit(top);
         CentreOnParent();
 
-        m_poll.SetOwner(this);
-        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Probe(); });
         Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& e) {
             e.Skip();
-            if (!e.GetActive()) return;
-            // Kembali dari browser/terminal: cek lagi tanpa menunggu timer.
-            if (m_waitingLogin) CallAfter([this] { Probe(); });
-            if (m_waitingKey) CallAfter([this] { TryClipboardKey(); });
+            if (e.GetActive() && m_waitingKey) CallAfter([this] { TryClipboardKey(); });  // kembali dari browser
         });
         save->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ValidateKey(); });
         m_key->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { ValidateKey(); });
@@ -142,20 +130,11 @@ public:
                                       : wxString("Gagal membuka browser. Buka manual: ") + auth::ApiKeyUrl(m_p));
         });
         login->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-            wxString err;
-            if (!platform::OpenTerminalWith(CliBackend::LoginCommand(m_p), wxGetHomeDir(), &err)) {
-                wxMessageBox(err, "turboIDE", wxICON_ERROR, this);
-                return;
-            }
-            m_waitingLogin = true;
-            m_poll.Start(2000);
-            SetAccountStatus("⏳ Selesaikan login di browser — turboIDE mendeteksinya otomatis…");
+            result = LoginResult::SignIn;
+            UseCli();
         });
-        m_useAccount->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-            SetModeOf(m_p, AiMode::Cli);
-            EndModal(wxID_OK);
-        });
-        logout->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        m_useAccount->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { UseCli(); });
+        forget->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
             ApiBackend::ForgetApiKey(m_p);
             SetModeOf(m_p, AiMode::None);
             EndModal(wxID_OK);
@@ -169,37 +148,31 @@ public:
     }
     ~LoginDialog() override { *m_alive = false; }
 
+    LoginResult result = LoginResult::Changed;  // bila ditutup dengan wxID_OK
+
 private:
+    void UseCli() {
+        SetModeOf(m_p, AiMode::Cli);
+        EndModal(wxID_OK);
+    }
+
     void Probe() {
-        if (m_probing || m_cliExe.empty()) return;
-        m_probing = true;
         std::weak_ptr<bool> alive = m_alive;
         auth::Probe(m_p, [this, alive](int state, const wxString& detail) {
             if (alive.expired() || !*alive.lock()) return;
-            m_probing = false;
             OnProbe(state, detail);
         });
     }
 
     void OnProbe(int state, const wxString& detail) {
-        if (state == auth::LoggedIn && m_waitingLogin) {  // login baru saja selesai → langsung pakai
-            m_poll.Stop();
-            SetModeOf(m_p, AiMode::Cli);
-            EndModal(wxID_OK);
-            return;
-        }
         m_useAccount->Enable(state != auth::LoggedOut);
         if (state == auth::LoggedIn)
             SetAccountStatus("✔ Sudah login" + (detail.empty() ? wxString() : " (" + detail + ")") +
                              " — klik 'Pakai akun ini'.");
-        else if (m_waitingLogin)
-            SetAccountStatus(state == auth::LoggedOut
-                                 ? "⏳ Selesaikan login di browser — turboIDE mendeteksinya otomatis…"
-                                 : "⏳ Setelah login selesai, klik 'Pakai akun ini'.");
         else if (state == auth::LoggedOut)
             SetAccountStatus(wxString("Belum login — klik 'Login dengan ") + AccountName(m_p) + "'.");
         else
-            SetAccountStatus("Status login tidak bisa dicek otomatis — login, lalu klik 'Pakai akun ini'.");
+            SetAccountStatus("Klik 'Pakai akun ini'; bila belum login, CLI-nya yang akan memandu.");
     }
 
     // Dipanggil saat jendela aktif lagi setelah user membuka halaman API key.
@@ -259,9 +232,6 @@ private:
     AiProvider m_p;
     std::shared_ptr<bool> m_alive;
     wxString m_cliExe;
-    wxTimer m_poll;
-    bool m_probing = false;
-    bool m_waitingLogin = false;
     bool m_waitingKey = false;
     wxButton* m_useAccount;
     wxStaticText* m_accStatus;
@@ -271,7 +241,7 @@ private:
 
 }  // namespace
 
-bool ShowLoginDialog(wxWindow* parent, AiProvider p) {
+LoginResult ShowLoginDialog(wxWindow* parent, AiProvider p) {
     LoginDialog dlg(parent, p);
-    return dlg.ShowModal() == wxID_OK;
+    return dlg.ShowModal() == wxID_OK ? dlg.result : LoginResult::None;
 }

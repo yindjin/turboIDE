@@ -1,13 +1,13 @@
 #include "app/MainFrame.h"
 
 #include "ai/ApiBackend.h"
-#include "ai/CliBackend.h"
 #include "ai/LoginDialog.h"
 #include "app/Ids.h"
 #include "build/Runner.h"
 #include "build/SshTunnel.h"
 #include "git/GitHistory.h"
 #include "editor/EditorView.h"
+#include "term/TermView.h"
 #include "theme/Theme.h"
 #include "ui/Dialogs.h"
 #include "ui/FlatToolBar.h"
@@ -34,6 +34,7 @@
 #include <wx/msgdlg.h>
 #include <wx/persist/toplevel.h>
 #include <wx/sizer.h>
+#include <wx/stopwatch.h>
 #include <wx/textdlg.h>
 
 #include <algorithm>
@@ -144,6 +145,13 @@ constexpr const char* kAccReplace = "\tCtrl+H";
 
 const char* EolName(int eol) { return eol == wxSTC_EOL_CRLF ? "CRLF" : eol == wxSTC_EOL_CR ? "CR" : "LF"; }
 
+// File di disk berbeda dari yang terakhir dibaca/disimpan tab ini (diubah program lain, Run, agent AI)?
+bool ChangedOnDisk(const Document* d) {
+    if (!d->loaded || d->path.empty() || !d->mtime.IsValid()) return false;
+    const wxDateTime mt = FileMTime(d->path);
+    return mt.IsValid() && (mt != d->mtime || FileSize(d->path) != d->diskSize);
+}
+
 }  // namespace
 
 // --- konstruksi ---------------------------------------------------------------
@@ -174,6 +182,8 @@ MainFrame::MainFrame(const wxArrayString& files)
     SyncMenuChecks();
     m_ramTimer.SetOwner(this);
     m_ramTimer.StartOnce(3000);  // ukur setelah jendela selesai digambar, lalu tiap 5 detik
+    m_pollTimer.SetOwner(this);
+    m_pollTimer.StartOnce(1000);
     shellenv::StartResolve();  // PATH login shell diambil di thread latar
 }
 
@@ -268,7 +278,7 @@ void MainFrame::BuildMenus() {
     gitMenu->Append(ID_GIT_HISTORY, "&History…");
 
     auto* ai = new wxMenu;
-    ai->Append(ID_TOGGLE_AI, "Buka / Tutup AI Agent Box");
+    ai->Append(ID_TOGGLE_AI, "Tampilkan / Sembunyikan AI Agent Box");
     ai->Append(ID_AI_LOGIN, "Login…");
 
     auto* help = new wxMenu;
@@ -373,6 +383,8 @@ void MainFrame::BindEvents() {
         if (&e.GetTimer() == &m_ramTimer) {
             UpdateRam();
             if (!m_ramTimer.IsRunning()) m_ramTimer.Start(5000);
+        } else if (&e.GetTimer() == &m_pollTimer) {
+            PollDisk();
         } else if (&e.GetTimer() == &m_selfTestTimer) {
             // Median 3 sampel (2,5 s / 3,5 s / 4,5 s): kebal lonjakan sesaat saat jendela baru muncul.
             m_selfSamples.push_back(memstat::CurrentBytes() / 1048576.0);
@@ -398,6 +410,7 @@ void MainFrame::BindEvents() {
     });
     Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& e) {
         if (e.GetActive() && !m_closing) CallAfter([this] {
+            m_tree->RefreshTree();
             CheckExternalChanges();
             RefreshGit();  // branch bisa diganti dari terminal / aplikasi lain
         });
@@ -444,7 +457,9 @@ void MainFrame::BindEvents() {
     for (int id : {wxID_UNDO, wxID_REDO, wxID_CUT, wxID_COPY, wxID_PASTE, wxID_SELECTALL})
         Bind(wxEVT_MENU, &MainFrame::OnEditCommand, this, id);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
-        if (Active() && !m_editor->ToggleComment()) m_status->SetMessage("JSON tidak mendukung komentar.", StatusBar::ToneError);
+        const Document* d = Active();
+        if (d && !m_editor->ToggleComment())
+            m_status->SetMessage(wxString(GetLang(d->lang).name) + " tidak mendukung komentar.", StatusBar::ToneError);
     }, ID_TOGGLE_COMMENT);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         if (!Active()) return;
@@ -522,19 +537,21 @@ void MainFrame::BindEvents() {
 
     // AI & Help
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
-        if (!m_ai) ToggleAi();
-        ShowLoginDialog(this, static_cast<AiProvider>(config::Int("ai/provider", 0) % 3));
         if (m_ai) {
-            DestroyAiPanel();
-            ToggleAi();
+            ShowPane(m_ai, true);
+            m_ai->Login();
+            return;
         }
+        const LoginResult r = ShowLoginDialog(this, static_cast<AiProvider>(config::Int("ai/provider", 0) % 3));
+        if (r != LoginResult::None) OpenAi(r == LoginResult::SignIn);
     }, ID_AI_LOGIN);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         wxAboutDialogInfo info;
         info.SetName("turboIDE");
         info.SetVersion(TURBO_VERSION);
         info.SetDescription("IDE native yang ringan: tulis, compile, jalan.\n"
-                            "Java · Python · PHP · MySQL · PostgreSQL · HTML · JS · Rust · Dart/Flutter · YAML · JSON\n"
+                            "Java · Python · PHP · MySQL · PostgreSQL · HTML · JS · Rust · Dart/Flutter\n"
+                            "Shell · YAML · JSON · Markdown · Log\n"
                             "Git: create, clone, commit, pull, push, branch (git CLI)");
         info.SetCopyright("Komponen pihak ketiga: lihat THIRD_PARTY_NOTICES.txt");
         wxAboutBox(info, this);
@@ -593,7 +610,9 @@ void MainFrame::BindEvents() {
     m_aui.Bind(wxEVT_AUI_PANE_CLOSE, [this](wxAuiManagerEvent& e) {
         if (m_ai && e.GetPane()->window == m_ai) {
             e.Veto();
-            CallAfter([this] { DestroyAiPanel(); });
+            CallAfter([this] {
+                if (m_ai && m_ai->ConfirmStop("Hentikan dan tutup?")) DestroyAiPanel();
+            });
         } else {
             CallAfter([this] { SyncMenuChecks(); });
         }
@@ -659,6 +678,7 @@ void MainFrame::ShowEditorOrWelcome() {
 void MainFrame::ShowPane(wxWindow* w, bool show) {
     wxAuiPaneInfo& p = m_aui.GetPane(w);
     if (!p.IsOk() || p.IsShown() == show) return;
+    if (!show) p.BestSize(w->GetSize());  // dibuka lagi dengan ukuran yang sama
     p.Show(show);
     m_aui.Update();
     SyncMenuChecks();
@@ -667,16 +687,27 @@ void MainFrame::ShowPane(wxWindow* w, bool show) {
 void MainFrame::TogglePane(wxWindow* w) { ShowPane(w, !m_aui.GetPane(w).IsShown()); }
 
 void MainFrame::ToggleAi() {
-    if (m_ai) {
+    if (!m_ai) {
+        OpenAi();
+    } else if (!m_aui.GetPane(m_ai).IsShown()) {
+        ShowPane(m_ai, true);
+        m_ai->FocusInput();
+    } else if (m_ai->HasSession()) {
+        ShowPane(m_ai, false);
+        m_editor->SetFocus();
+    } else {
         DestroyAiPanel();
-        return;
     }
-    m_ai = new AiPanel(m_root, this);
+}
+
+void MainFrame::OpenAi(bool signIn) {
+    const int min = FromDIP(280);
+    const int width = std::min(FromDIP(static_cast<int>(config::Int("ui/ai_width", 520))), GetClientSize().x * 45 / 100);
+    m_ai = new AiPanel(m_root, this, signIn);
     m_aui.AddPane(m_ai, wxAuiPaneInfo()
                             .Name("ai").Caption("AI AGENT").Right().Layer(2)
-                            .BestSize(FromDIP(wxSize(static_cast<int>(config::Int("ui/ai_w", 380)), -1)))
-                            .MinSize(FromDIP(wxSize(280, -1))).CloseButton(true).Floatable(false).Movable(false)
-                            .PaneBorder(false));
+                            .BestSize(std::max(min, width), -1).MinSize(min, -1)
+                            .CloseButton(true).Floatable(false).Movable(false).PaneBorder(false));
     m_aui.Update();
     m_ai->FocusInput();
     SyncMenuChecks();
@@ -684,11 +715,12 @@ void MainFrame::ToggleAi() {
 
 void MainFrame::DestroyAiPanel() {
     if (!m_ai) return;
-    config::SetInt("ui/ai_w", ToDIP(m_ai->GetSize()).x);
+    config::SetInt("ui/ai_width", ToDIP(m_ai->GetSize()).x);
     m_aui.DetachPane(m_ai);
     m_ai->Destroy();  // AI box ditutup = memorinya dilepas, bukan disembunyikan
     m_ai = nullptr;
     m_aui.Update();
+    if (!m_closing) m_editor->SetFocus();
     SyncMenuChecks();
 }
 
@@ -697,7 +729,7 @@ void MainFrame::SyncMenuChecks() {
     if (!mb) return;
     mb->Check(ID_TOGGLE_TREE, m_aui.GetPane(m_tree).IsShown());
     mb->Check(ID_TOGGLE_OUTPUT, m_aui.GetPane(m_output).IsShown());
-    mb->Check(ID_TOGGLE_AI, m_ai != nullptr);
+    mb->Check(ID_TOGGLE_AI, m_ai && m_aui.GetPane(m_ai).IsShown());
     mb->Check(ID_JAVA_AUTO + static_cast<int>(m_ps.javaTool), true);
 }
 
@@ -817,26 +849,28 @@ void MainFrame::Activate(int idx) {
     Document* d = m_docs[idx].get();
     m_active = idx;
     m_tabs->SetActive(idx);
+    m_status->ClearTransient();  // pesan lama (mis. "Tidak ada file yang aktif") tak relevan lagi
     if (!d->loaded && !d->path.empty()) {
         wxString err;
         if (!m_editor->Load(d, &err)) {
-            m_status->SetMessage("Gagal membuka " + d->path + ": " + err, StatusBar::ToneError);
+            const wxString failed = "Gagal membuka " + d->path + ": " + err;
             m_editor->FreeSciDoc(d);
             m_docs.erase(m_docs.begin() + idx);
             m_tabs->Remove(idx);
             m_active = -1;
             if (!m_docs.empty()) Activate(std::min(idx, static_cast<int>(m_docs.size()) - 1));
             ShowEditorOrWelcome();
+            m_status->SetMessage(failed, StatusBar::ToneError);  // terakhir: Activate() menghapus pesan
             return;
         }
         UpdateTab(d);
     } else {
         m_editor->ShowDoc(d);
+        if (!d->modified && ChangedOnDisk(d)) Reload(d);
     }
     ShowEditorOrWelcome();
     UpdateTitle();
     UpdateStatus();
-    m_status->ClearTransient();  // pesan lama (mis. "Tidak ada file yang aktif") tak relevan lagi
     RefreshGit();
     if (m_ai) m_ai->UpdateAttachLabels();
     m_editor->SetFocus();
@@ -899,8 +933,7 @@ bool MainFrame::Save(Document* d, bool saveAs) {
         path = fd.GetPath();
     }
     // File berubah di disk sejak dibuka/disimpan (program lain, Run, agent AI)? Tanya dulu.
-    if (!fresh && d->loaded && d->mtime.IsValid() && wxFileName::FileExists(path) &&
-        (FileMTime(path) != d->mtime || FileSize(path) != d->diskSize)) {
+    if (!fresh && ChangedOnDisk(d)) {
         wxMessageDialog ask(this,
                             "'" + d->Name() + "' sudah diubah oleh program lain sejak dibuka.\n\n"
                             "Timpa: simpan isi editor (perubahan dari luar hilang).\n"
@@ -910,9 +943,7 @@ bool MainFrame::Save(Document* d, bool saveAs) {
         const int r = ask.ShowModal();
         if (r == wxID_CANCEL) return false;
         if (r == wxID_NO) {
-            wxString err;
-            if (!m_editor->Load(d, &err)) wxMessageBox("Gagal memuat ulang: " + err, "turboIDE", wxICON_ERROR, this);
-            UpdateTab(d);
+            Reload(d);
             UpdateTitle();
             return false;
         }
@@ -975,13 +1006,22 @@ void MainFrame::UpdateStatus() {
     m_status->SetText(StatusBar::Pos, where);
     m_status->SetText(StatusBar::Encoding, EncodingName(d->enc));
     m_status->SetText(StatusBar::Eol, EolName(d->eol));
-    m_status->SetText(StatusBar::Indent, d->useTabs ? wxString::Format("Tab: %d", d->indent)
-                                                    : wxString::Format("Spasi: %d", d->indent));
+    const bool mixed = d->useTabs && d->tabWidth > 0 && d->tabWidth != d->indent;
+    m_status->SetText(StatusBar::Indent, mixed ? wxString::Format("Tab: %d, indent: %d", d->tabWidth, d->indent)
+                                         : d->useTabs ? wxString::Format("Tab: %d", d->indent)
+                                                      : wxString::Format("Spasi: %d", d->indent));
     m_status->SetText(StatusBar::Lang, GetLang(d->lang).name);
 }
 
+void MainFrame::SampleRam() {
+    const size_t now = memstat::CurrentBytes();
+    if (!m_ramLow || now < m_ramLow) m_ramLow = now;
+}
+
 void MainFrame::UpdateRam() {
-    m_status->SetText(StatusBar::Ram, wxString::Format("RAM %.0f MB", memstat::CurrentBytes() / 1048576.0));
+    SampleRam();
+    m_status->SetText(StatusBar::Ram, wxString::Format("RAM %.0f MB", m_ramLow / 1048576.0));
+    m_ramLow = 0;
 }
 
 void MainFrame::OnStatusClick(int field, const wxPoint& screenPos) {
@@ -1030,6 +1070,10 @@ void MainFrame::OnStatusClick(int field, const wxPoint& screenPos) {
 
 void MainFrame::OnEditCommand(wxCommandEvent& e) {
     wxWindow* w = wxWindow::FindFocus();
+    if (auto* term = dynamic_cast<TermView*>(w)) {
+        term->Edit(e.GetId());
+        return;
+    }
     wxStyledTextCtrl* stc = dynamic_cast<wxStyledTextCtrl*>(w);
     wxTextEntry* te = stc ? nullptr : dynamic_cast<wxTextEntry*>(w);
     if (!stc && !te) stc = m_docs.empty() ? nullptr : m_editor;
@@ -1055,34 +1099,62 @@ void MainFrame::OnEditCommand(wxCommandEvent& e) {
     }
 }
 
+bool MainFrame::Reload(Document* d) {
+    Document* cur = Active();
+    wxString err;
+    m_editor->Freeze();
+    const bool ok = m_editor->Load(d, &err);
+    if (cur && cur != d) m_editor->ShowDoc(cur);
+    m_editor->Thaw();
+    d->reloadFailed = !ok;
+    if (!ok) m_status->SetMessage("Gagal memuat ulang " + d->Name() + ": " + err, StatusBar::ToneError);
+    UpdateTab(d);
+    return ok;
+}
+
 void MainFrame::CheckExternalChanges() {
     if (m_checkingFiles) return;
     m_checkingFiles = true;
-    Document* cur = Active();
     for (auto& up : m_docs) {
         Document* d = up.get();
-        if (!d->loaded || d->path.empty() || !d->mtime.IsValid()) continue;
-        wxDateTime mt = FileMTime(d->path);
-        if (!mt.IsValid() || (mt == d->mtime && FileSize(d->path) == d->diskSize)) continue;
-        bool reload = !d->modified ||
-                      wxMessageBox("'" + d->Name() + "' berubah di disk (oleh program lain / agent AI).\n"
-                                   "Muat ulang dan buang perubahan yang belum disimpan?",
-                                   "turboIDE", wxYES_NO | wxICON_QUESTION, this) == wxYES;
-        if (reload) {
-            wxString err;
-            m_editor->Freeze();
-            m_editor->Load(d, &err);
-            if (cur && cur != d) m_editor->ShowDoc(cur);
-            m_editor->Thaw();
-            UpdateTab(d);
+        if (!d->modified && d != Active()) continue;  // tab latar dimuat ulang saat dibuka (Activate)
+        if (!ChangedOnDisk(d)) continue;
+        if (!d->modified || wxMessageBox("'" + d->Name() + "' berubah di disk (oleh program lain / agent AI).\n"
+                                         "Muat ulang dan buang perubahan yang belum disimpan?",
+                                         "turboIDE", wxYES_NO | wxICON_QUESTION, this) == wxYES) {
+            Reload(d);
         } else {
-            d->mtime = mt;  // user memilih tetap: jangan tanya lagi untuk versi disk yang sama
+            d->mtime = FileMTime(d->path);  // user memilih tetap: jangan tanya lagi untuk versi disk yang sama
             d->diskSize = FileSize(d->path);
         }
     }
     m_checkingFiles = false;
     UpdateTitle();
     UpdateStatus();
+}
+
+void MainFrame::PollDisk() {
+    if (m_closing) return;
+#ifdef __WXOSX__
+    // Selama jendela digambar macOS memakai ±85 MB tambahan (GPU dan buffer kedua) dan melepasnya <1 detik kemudian.
+    // Label RAM menampilkan angka terkecil sejak tampilan terakhir: pemakaian yang menetap, bukan lonjakan itu.
+    SampleRam();
+#endif
+    wxStopWatch took;
+    if (!IsIconized()) {
+        if (m_tree->IsShownOnScreen()) m_tree->Poll();
+        Document* d = Active();
+        // File yang baru saja ditulis ditunggu tenang dulu (1 detik) supaya tidak terbaca setengah jadi,
+        // kecuali log: bisa ditulis tanpa henti, dan yang belum lengkap hanya baris terakhirnya.
+        // Tab dengan editan tidak disentuh: ditanyakan saat jendela diaktifkan atau disimpan.
+        if (d && !d->modified && !d->reloadFailed && !m_checkingFiles && ChangedOnDisk(d) &&
+            ((d->lang == LangId::Log && !d->large) ||
+             wxDateTime::UNow().Subtract(FileMTime(d->path)).Abs() >= wxTimeSpan::Second()))
+            Reload(d);
+        RefreshGit();  // branch bisa diganti dari terminal di AI box
+    }
+    // Disk lambat (drive jaringan): jedanya melar, jadi pengecekan memakan paling banyak ±5% waktu.
+    m_pollTimer.StartOnce(static_cast<int>(std::min(600000L, std::max(1000L, took.Time() * 20))));
 }
 
 // --- sesi ---------------------------------------------------------------------
@@ -1109,7 +1181,6 @@ void MainFrame::SaveSession() {
     c.Write("/ui/output_shown", m_aui.GetPane(m_output).IsShown());
     if (m_aui.GetPane(m_tree).IsShown()) c.Write("/ui/tree_w", ToDIP(m_tree->GetSize()).x);
     if (m_aui.GetPane(m_output).IsShown()) c.Write("/ui/output_h", ToDIP(m_output->GetSize()).y);
-    if (m_ai) c.Write("/ui/ai_w", ToDIP(m_ai->GetSize()).x);
     m_history.Save(c);
     c.Flush();
 }
@@ -1143,6 +1214,10 @@ void MainFrame::OnClose(wxCloseEvent& e) {
         m_runner->Stop();
     }
     if (e.CanVeto() && m_selfTestLimit == 0) {
+        if (m_ai && !m_ai->ConfirmStop("Hentikan dan keluar?")) {
+            e.Veto();
+            return;
+        }
         for (size_t i = 0; i < m_docs.size(); ++i)
             if (m_docs[i]->modified) {
                 Activate(static_cast<int>(i));

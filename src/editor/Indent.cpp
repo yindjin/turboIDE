@@ -1,6 +1,7 @@
 #include "editor/Indent.h"
 
 #include "editor/EditorView.h"
+#include "editor/ShellIndent.h"
 #include "lang/Languages.h"
 
 #include <algorithm>
@@ -204,6 +205,10 @@ void OnNewline(EditorView* ed, Document* d, const LangDef& L) {
             htmlOpen = ScanLine(ed, d, prev, IndentFamily::Html).net > 0;
             open = htmlOpen || lastOpens;
             break;
+        case IndentFamily::Shell:
+            open = lastOpens;
+            if (!open) indent = shellindent::AfterNewline(ed, d, prev);
+            break;
         case IndentFamily::None:
             break;
     }
@@ -314,6 +319,8 @@ void OnCharAdded(EditorView* ed, Document* d, int ch) {
         OnPythonColon(ed, d);
     } else if ((ch == 'd' || ch == 'D') && L.family == IndentFamily::Sql) {
         OnSqlEnd(ed, d);
+    } else if (L.family == IndentFamily::Shell) {
+        shellindent::OnChar(ed, d, ch);
     }
 }
 
@@ -326,6 +333,11 @@ void Reindent(EditorView* ed, Document* d, int from, int to) {
         for (int l = from; l <= to; ++l)
             if (ed->GetLineIndentPosition(l) < ed->GetLineEndPosition(l))
                 ed->SetLineIndentation(l, ed->GetLineIndentation(l));
+        ed->EndUndoAction();
+        return;
+    }
+    if (L.family == IndentFamily::Shell) {
+        shellindent::Reindent(ed, d, from, to);
         ed->EndUndoAction();
         return;
     }
@@ -392,6 +404,57 @@ bool Detect(const char* text, size_t len, bool* useTabs, int* width) {
         if (hist[k] > hist[best]) best = k;
     if (best == 0) return false;
     *useTabs = false;
+    *width = best;
+    return true;
+}
+
+bool ShellTabIsEight(const char* text, size_t len, int* width) {
+    // Buktinya: isi blok yang pembukanya ditulis dengan 4–7 spasi memakai tepat satu tab (dan sebaliknya untuk
+    // penutupnya). Bila satu tab berarti 4 kolom, isi itu akan tampak sejajar dengan pembukanya.
+    struct Line {
+        int spaces = 0, tabs = 0;
+        bool opens = false, closes = false, endsClause = false;
+        int Columns() const { return tabs * 8 + spaces; }
+    } prev;
+    int eight = 0, four = 0, hist[9] = {0};
+    size_t i = 0;
+    for (int lines = 0; i < len && lines < 20000; ++lines) {
+        const void* nl = std::memchr(text + i, '\n', len - i);
+        const size_t e = nl ? static_cast<const char*>(nl) - text : len;
+        Line cur;
+        size_t j = i;
+        for (; j < e && (text[j] == ' ' || text[j] == '\t'); ++j) {
+            if (text[j] == ' ') ++cur.spaces;
+            else {
+                cur.tabs += cur.spaces / 8 + 1;
+                cur.spaces = 0;
+            }
+        }
+        const std::string t = Trim(std::string(text + j, std::min(e - j, size_t{400})));
+        i = e + 1;
+        if (t.empty()) continue;
+        cur.opens = EndsWithWord(t, "then") || EndsWithWord(t, "do") || EndsWithWord(t, "else") || EndsWithWord(t, "in") ||
+                    t.back() == '{' || t.back() == '(' || (t.back() == ')' && t.find_first_of("( \t") == std::string::npos);
+        cur.closes = StartsWithWord(t, "fi") || StartsWithWord(t, "done") || StartsWithWord(t, "esac") ||
+                     StartsWithWord(t, "else") || StartsWithWord(t, "elif") || t[0] == '}' || t[0] == ')';
+        cur.endsClause = EndsWith(t, ";;");
+        const auto spaced = [](const Line& l) { return l.tabs == 0 && l.spaces >= 4 && l.spaces < 8; };
+        const auto oneTab = [](const Line& l) { return l.tabs == 1 && l.spaces == 0; };
+        if (spaced(prev) && oneTab(cur)) {
+            if (prev.opens) ++eight;
+            else if (prev.spaces == 4 && !cur.closes) ++four;
+        } else if (oneTab(prev) && spaced(cur)) {
+            if (cur.closes || prev.endsClause) ++eight;
+            else if (cur.spaces == 4 && !prev.opens) ++four;
+        }
+        const int deeper = cur.Columns() - prev.Columns();
+        if (prev.opens && deeper >= 2 && deeper <= 8) ++hist[deeper];
+        prev = cur;
+    }
+    if (eight <= four) return false;
+    int best = 4;
+    for (int k : {2, 8, 3})
+        if (hist[k] > hist[best]) best = k;
     *width = best;
     return true;
 }

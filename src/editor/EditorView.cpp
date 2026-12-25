@@ -1,6 +1,7 @@
 #include "editor/EditorView.h"
 
 #include "editor/Indent.h"
+#include "lang/LineStyler.h"
 #include "theme/Theme.h"
 #include "util/Config.h"
 
@@ -38,6 +39,7 @@ EditorView::EditorView(wxWindow* parent)
     theme::ApplyEditor(this, LangId::Plain, true);
 
     Bind(wxEVT_STC_CHARADDED, &EditorView::OnCharAdded, this);
+    Bind(wxEVT_STC_STYLENEEDED, &EditorView::OnStyleNeeded, this);
     Bind(wxEVT_STC_UPDATEUI, &EditorView::OnUpdateUI, this);
     Bind(wxEVT_STC_MODIFIED, &EditorView::OnModified, this);
     Bind(wxEVT_STC_ZOOM, [this](wxStyledTextEvent& e) { UpdateLineNumberWidth(true); e.Skip(); });
@@ -91,7 +93,9 @@ void EditorView::ShowDoc(Document* d) {
 }
 
 bool EditorView::Load(Document* d, wxString* err, bool allowBinary) {
-    long long size = FileSize(d->path);
+    // Diambil sebelum isinya dibaca: tulisan program lain di antaranya tetap terlihat sebagai perubahan.
+    const long long size = FileSize(d->path);
+    const wxDateTime mtime = FileMTime(d->path);
     if (size < 0) {
         if (err) *err = "file tidak ditemukan";
         return false;
@@ -102,14 +106,18 @@ bool EditorView::Load(Document* d, wxString* err, bool allowBinary) {
         if (err) *err = kBinaryError;
         return false;
     }
-    bool reload = d->loaded && d->sci;
-    int keepLine = (reload && m_doc == d) ? GetCurrentLine() : -1;
+    const bool reload = d->loaded && d->sci;
     if (!d->loaded) {
         d->lang = DetectLang(d->path, lf.utf8.data(), lf.utf8.size(), sqlFallback);
         d->lexerApplied = -1;
         bool tabs = false;
         int width = 0;
-        if (indent::Detect(lf.utf8.data(), lf.utf8.size(), &tabs, &width)) {
+        d->tabWidth = 0;
+        if (d->lang == LangId::Shell && indent::ShellTabIsEight(lf.utf8.data(), lf.utf8.size(), &width)) {
+            d->useTabs = true;
+            d->indent = width;
+            d->tabWidth = 8;
+        } else if (indent::Detect(lf.utf8.data(), lf.utf8.size(), &tabs, &width)) {
             d->useTabs = tabs;
             d->indent = width;
         } else {
@@ -120,12 +128,15 @@ bool EditorView::Load(Document* d, wxString* err, bool allowBinary) {
     d->large = size > 20LL * 1024 * 1024;
     d->readOnly = size > 200LL * 1024 * 1024;
     d->enc = lf.enc;
-    d->eol = lf.eol;
+    d->eol = d->lang == LangId::Shell && lf.utf8.find('\n') == std::string::npos ? wxSTC_EOL_LF : lf.eol;
 
     ShowDoc(d);
+    // Dimuat ulang: kursor dan posisi gulir tetap di baris yang sama.
+    const int line = GetCurrentLine(), col = GetColumn(GetCurrentPos());
+    const int top = DocLineFromVisible(GetFirstVisibleLine()), x = GetXOffset();
+    const int selectionEnd = std::max(GetCurrentPos(), GetAnchor());
     SetReadOnly(false);
-    ClearAll();
-    AddTextRaw(lf.utf8.data(), static_cast<int>(lf.utf8.size()));
+    const int same = ReplaceChanged(lf.utf8);
     lf.utf8.clear();
     lf.utf8.shrink_to_fit();
     EmptyUndoBuffer();
@@ -133,10 +144,13 @@ bool EditorView::Load(Document* d, wxString* err, bool allowBinary) {
     ApplyDocSettings(d);
     d->loaded = true;
     d->modified = false;
-    d->mtime = FileMTime(d->path);
-    d->diskSize = FileSize(d->path);
-    if (keepLine >= 0) {
-        GoToLine(std::min(keepLine, GetLineCount() - 1));
+    d->reloadFailed = false;
+    d->mtime = mtime;
+    d->diskSize = size;
+    if (reload) {
+        if (selectionEnd > same) GoToLine(line, col);
+        SetFirstVisibleLine(VisibleFromDocLine(top));
+        SetXOffset(x);
     } else if (d->pendingLine >= 0) {
         GoToLine(d->pendingLine);
         d->pendingLine = -1;
@@ -148,12 +162,39 @@ bool EditorView::Load(Document* d, wxString* err, bool allowBinary) {
     return true;
 }
 
+// Ganti isi dokumen dengan `text`, tapi hanya bagian yang berbeda: warna dan lipatan di luar bagian itu tetap,
+// jadi log yang terus bertambah tidak berkedip. Hasil = panjang bagian awal yang tidak berubah.
+int EditorView::ReplaceChanged(const std::string& text) {
+    const size_t old = static_cast<size_t>(GetLength()), now = text.size(), both = std::min(old, now);
+    const char* const was = GetCharacterPointer();
+    const auto inside = [](char c) { return (c & 0xC0) == 0x80; };  // di tengah karakter UTF-8
+    size_t head = 0, tail = 0;
+    while (head < both && was[head] == text[head]) ++head;
+    while (head > 0 && ((head < old && inside(was[head])) || (head < now && inside(text[head])))) --head;
+    while (tail < both - head && was[old - tail - 1] == text[now - tail - 1]) ++tail;
+    while (tail > 0 && inside(text[now - tail])) --tail;
+    // Tanpa event (wx menyalin teksnya, 8 byte per karakter) dan tanpa catatan Undo: hemat 9× ukuran file.
+    const int events = GetModEventMask();
+    SetModEventMask(0);
+    SetUndoCollection(false);
+    SetTargetRange(static_cast<int>(head), static_cast<int>(old - tail));
+    ReplaceTargetRaw(text.data() + head, static_cast<int>(now - head - tail));
+    SetUndoCollection(true);
+    SetModEventMask(events);
+    return static_cast<int>(head);
+}
+
 bool EditorView::Save(Document* d, const wxString& path, wxString* err) {
     Document* prev = m_doc;
     bool switched = m_doc != d;
     if (switched) {
         Freeze();
         ShowDoc(d);
+    }
+    // Skrip shell baru selalu LF, juga di Windows: shell di Linux dan macOS menolak CRLF.
+    if (d->path.empty() && d->eol != wxSTC_EOL_LF) {
+        const std::string head = RawText(0, std::min(GetLength(), 256));
+        if (DetectLang(path, head.data(), head.size(), sqlFallback) == LangId::Shell) SetEolMode(d, wxSTC_EOL_LF);
     }
     bool ok = WriteTextFile(path, GetCharacterPointer(), static_cast<size_t>(GetLength()), d->enc, err);
     if (ok) {
@@ -232,7 +273,7 @@ void EditorView::ApplyDocSettings(Document* d) {
     SetCodePage(wxSTC_CP_UTF8);  // dokumen baru dari CreateDocument() belum UTF-8
     SetEOLMode(d->eol);
     SetUseTabs(d->useTabs);
-    SetTabWidth(d->indent);
+    SetTabWidth(d->tabWidth > 0 ? d->tabWidth : d->indent);
     SetIndent(d->indent);
     SetTabIndents(true);
     SetBackSpaceUnIndents(true);
@@ -300,6 +341,35 @@ void EditorView::OnCharAdded(wxStyledTextEvent& e) {
     e.Skip();
 }
 
+// Markdown dan log tidak memakai lexer Scintilla: warnai baris-baris yang diminta.
+void EditorView::OnStyleNeeded(wxStyledTextEvent& e) {
+    if (!m_doc || m_doc->large) return;
+    int line = LineFromPosition(GetEndStyled());
+    const int next = LineFromPosition(e.GetPosition()) + 1;
+    const int end = next < GetLineCount() ? PositionFromLine(next) : GetLength();
+    if (m_doc->lang == LangId::Log) {
+        const int begin = PositionFromLine(line);
+        std::string styles(static_cast<size_t>(std::max(0, end - begin)), '\0');
+        if (styles.empty()) return;
+        logfile::Colour(GetRangePointer(begin, end - begin), styles.size(), &styles[0]);
+        StartStyling(begin);
+        SetStyleBytes(static_cast<int>(styles.size()), &styles[0]);
+    } else if (m_doc->lang == LangId::Markdown) {
+        // Baris di atasnya bisa ikut berubah (judul "====", tebal yang baru ditutup), jadi mundur ke awal bloknya.
+        if (line > 0) --line;
+        while (line > 0 && !(GetLineState(line) & markdown::kBlockStart)) --line;
+        const int begin = PositionFromLine(line);
+        markdown::Coloured r = markdown::Colour(GetCharacterPointer(), static_cast<size_t>(GetLength()),
+                                                static_cast<size_t>(begin), static_cast<size_t>(end),
+                                                line > 0 ? GetLineState(line) : 0);
+        if (r.styles.empty()) return;
+        for (int state : r.states)
+            if (line < GetLineCount()) SetLineState(line++, state);
+        StartStyling(begin);
+        SetStyleBytes(static_cast<int>(r.styles.size()), &r.styles[0]);
+    }
+}
+
 void EditorView::OnUpdateUI(wxStyledTextEvent& e) {
     LangId lang = m_doc ? m_doc->lang : LangId::Plain;
     bool styled = !GetLang(lang).operatorStyles.empty();
@@ -314,9 +384,11 @@ void EditorView::OnUpdateUI(wxStyledTextEvent& e) {
     if (isBrace(pos - 1)) brace = pos - 1;
     else if (isBrace(pos)) brace = pos;
     if (brace >= 0) {
+        // Kurung tanpa pasangan hanya salah di kode: "1) teks", ":)", dan pola case "start)" di shell tidak.
         int match = BraceMatch(brace);
-        if (match == wxSTC_INVALID_POSITION) BraceBadLight(brace);
-        else BraceHighlight(brace, match);
+        const bool alone = !styled || (lang == LangId::Shell && GetCharAt(brace) == ')');
+        if (match == wxSTC_INVALID_POSITION && !alone) BraceBadLight(brace);
+        else BraceHighlight(match == wxSTC_INVALID_POSITION ? match : brace, match);
     } else {
         BraceHighlight(wxSTC_INVALID_POSITION, wxSTC_INVALID_POSITION);
     }

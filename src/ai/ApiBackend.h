@@ -10,15 +10,14 @@
 
 // Mode API key: HTTPS + streaming SSE langsung dari proses turboIDE, memakai
 // stack HTTP milik OS lewat wxWebRequest (WinHTTP / NSURLSession / libcurl).
-class ApiBackend : public wxEvtHandler, public AiBackend {
+class ApiBackend : public wxEvtHandler {
 public:
     ApiBackend();
     ~ApiBackend() override;
 
-    bool Start(const AiRequest& r, AiCallbacks cb, wxString* err) override;
-    void Cancel() override;
-    void Detach() override;
-    bool Busy() const override { return m_busy; }
+    bool Start(const AiRequest& r, AiCallbacks cb, wxString* err);
+    void Cancel();
+    void Detach();  // hentikan dan lepas callback (panel ditutup)
 
     using ModelsDone = std::function<void(bool ok, const std::vector<wxString>& models, const wxString& err)>;
     // Validasi key sekaligus ambil daftar model dari API (tidak ada nama model yang di-hardcode).

@@ -39,11 +39,27 @@ wxString FindInPath(const wxString& exe) {
 
 namespace platform {
 
-wxString ShellQuote(const wxString& s) {
-    wxString q = s;
+wxString QuotePath(const wxString& path) {
+#ifdef __WXMSW__
+    return path.find_first_of(" &()^;,=") == wxString::npos ? path : "\"" + path + "\"";
+#else
+    bool plain = !path.empty();
+    for (wxUniChar c : path) plain = plain && (c >= 128 || wxIsalnum(c) || wxString("/._-+@%:,=").Find(c) != wxNOT_FOUND);
+    if (plain) return path;
+    wxString q = path;
     q.Replace("'", "'\\''");
     return "'" + q + "'";
+#endif
 }
+
+#ifdef __WXMSW__
+bool FontHas(const wxDC& dc, char32_t c) {
+    WORD glyph = 0;
+    const wchar_t w = static_cast<wchar_t>(c);
+    return c <= 0xFFFF && GetGlyphIndicesW(static_cast<HDC>(dc.GetHDC()), &w, 1, &glyph, GGI_MARK_NONEXISTING_GLYPHS) == 1 &&
+           glyph != 0xFFFF;
+}
+#endif
 
 #ifndef __WXOSX__  // versi macOS ada di Platform_mac.mm
 
@@ -118,40 +134,5 @@ void TightenCheckList(wxWindow*) {}
 bool ChooseFilesOrFolders(wxWindow*, const wxString&, const wxString&, wxArrayString*) { return false; }
 
 #endif  // !__WXOSX__
-
-bool OpenTerminalWith(const wxString& command, const wxString& cwd, wxString* err) {
-#if defined(__WXOSX__)
-    wxString line = "cd " + ShellQuote(cwd) + " && " + command;
-    line.Replace("\\", "\\\\");
-    line.Replace("\"", "\\\"");
-    wxArrayString args;
-    for (const wxString& a : {wxString("/usr/bin/osascript"), wxString("-e"), wxString("tell application \"Terminal\""),
-                              wxString("-e"), wxString("activate"), wxString("-e"), "do script \"" + line + "\"",
-                              wxString("-e"), wxString("end tell")})
-        args.Add(a);
-    if (ExecArgv(args, wxEXEC_ASYNC) > 0) return true;
-    if (err) *err = "gagal menjalankan osascript";
-    return false;
-#elif defined(__WXMSW__)
-    wxString cmd = "cmd.exe /c start \"turboIDE\" /D \"" + cwd + "\" cmd.exe /k " + command;
-    if (wxExecute(cmd, wxEXEC_ASYNC | wxEXEC_HIDE_CONSOLE) > 0) return true;
-    if (err) *err = "gagal membuka cmd.exe";
-    return false;
-#else
-    wxString script = "cd " + ShellQuote(cwd) + " && " + command + "; exec \"${SHELL:-sh}\"";
-    struct Term { const char* exe; const char* flag; };
-    for (const Term& t : {Term{"x-terminal-emulator", "-e"}, Term{"gnome-terminal", "--"}, Term{"konsole", "-e"},
-                          Term{"xfce4-terminal", "-x"}, Term{"kitty", "-e"}, Term{"alacritty", "-e"},
-                          Term{"xterm", "-e"}}) {
-        wxString exe = FindInPath(t.exe);
-        if (exe.empty()) continue;
-        wxArrayString args;
-        for (const wxString& a : {exe, wxString(t.flag), wxString("sh"), wxString("-c"), script}) args.Add(a);
-        if (ExecArgv(args, wxEXEC_ASYNC) > 0) return true;
-    }
-    if (err) *err = "tidak menemukan aplikasi terminal (x-terminal-emulator, gnome-terminal, konsole, xterm…)";
-    return false;
-#endif
-}
 
 }  // namespace platform

@@ -21,6 +21,30 @@ std::vector<wxString> Candidates(const wxString& key) {
     return {key};
 }
 
+#ifdef __WXMSW__
+// Git Bash. bash.exe di folder Windows dan WindowsApps adalah milik WSL, yang tidak mengenal "C:\…".
+wxString GitBash() {
+    wxArrayString dirs;
+    const wxFileName git(toolchains::FindExecutable("git"));  // …\Git\cmd\git.exe
+    if (git.IsOk() && git.GetDirCount() > 0) {
+        wxFileName root = git;
+        root.RemoveLastDir();
+        dirs.Add(root.GetPath() + "\\bin");
+    }
+    for (const char* name : {"ProgramFiles", "ProgramW6432", "LOCALAPPDATA"}) {
+        wxString base;
+        if (wxGetEnv(name, &base)) dirs.Add(base + (wxString(name) == "LOCALAPPDATA" ? "\\Programs" : "") + "\\Git\\bin");
+    }
+    wxString windows;
+    wxGetEnv("SystemRoot", &windows);
+    for (const wxString& d : shellenv::PathDirs())
+        if (!d.Lower().Contains("windowsapps") && (windows.empty() || !d.Lower().StartsWith(windows.Lower()))) dirs.Add(d);
+    for (const wxString& d : dirs)
+        if (wxFileName::FileExists(d + "\\bash.exe")) return d + "\\bash.exe";
+    return {};
+}
+#endif
+
 }  // namespace
 
 namespace toolchains {
@@ -28,12 +52,15 @@ namespace toolchains {
 #if defined(__WXOSX__)
 constexpr const char* kGitHint = "xcode-select --install (atau brew install git)";
 constexpr const char* kSshHint = "sudah ada di macOS";
+constexpr const char* kBashHint = "sudah ada di macOS";
 #elif defined(__WXMSW__)
 constexpr const char* kGitHint = "Git for Windows (git-scm.com), sudah termasuk Git Credential Manager";
 constexpr const char* kSshHint = "Settings › Apps › Optional features › OpenSSH Client";
+constexpr const char* kBashHint = "Git for Windows (git-scm.com), sudah termasuk Git Bash";
 #else
 constexpr const char* kGitHint = "paket git (mis. sudo apt install git)";
 constexpr const char* kSshHint = "paket openssh-client";
+constexpr const char* kBashHint = "paket bash";
 #endif
 
 const std::vector<Tool>& Known() {
@@ -50,6 +77,7 @@ const std::vector<Tool>& Known() {
         {"rustc", "rustc (Rust)", "Rust via rustup"},
         {"flutter", "Flutter SDK", "Flutter SDK (flutter.dev)"},
         {"dart", "Dart SDK", "Dart SDK (dart.dev) — sudah termasuk di Flutter SDK"},
+        {"bash", "Bash (skrip shell)", kBashHint},
         {"mysql", "MySQL client", "MySQL/MariaDB client"},
         {"psql", "PostgreSQL client (psql)", "PostgreSQL client"},
         {"claude", "Claude Code CLI", "npm install -g @anthropic-ai/claude-code"},
@@ -128,6 +156,10 @@ wxString Find(const wxString& key) {
             if (wxFileName::FileExists(p)) found = p;
         }
     }
+#ifdef __WXMSW__
+    if (found.empty() && key == "bash") found = GitBash();
+    if (key == "bash") return found.empty() ? found : g_cache[key] = found;
+#endif
     for (const wxString& name : Candidates(key)) {
         if (!found.empty()) break;
         found = FindExecutable(name);

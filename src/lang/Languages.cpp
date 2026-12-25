@@ -1,6 +1,7 @@
 #include "lang/Languages.h"
 
 #include "lang/Keywords.h"
+#include "lang/LineStyler.h"
 
 #include <wx/filename.h>
 #include <wx/stc/stc.h>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -104,6 +106,25 @@ const std::vector<StyleMap> kDartStyles = {
     {wxSTC_DART_KW_PRIMARY, T::Keyword}, {wxSTC_DART_KW_SECONDARY, T::Keyword},
     {wxSTC_DART_KW_TERTIARY, T::Constant}, {wxSTC_DART_KW_TYPE, T::Type}, {wxSTC_DART_STRINGEOL, T::Error}};
 
+const std::vector<StyleMap> kShellStyles = {
+    {wxSTC_SH_ERROR, T::Error}, {wxSTC_SH_COMMENTLINE, T::Comment}, {wxSTC_SH_NUMBER, T::Number},
+    {wxSTC_SH_WORD, T::Keyword}, {wxSTC_SH_STRING, T::String}, {wxSTC_SH_CHARACTER, T::String},
+    {wxSTC_SH_OPERATOR, T::Operator}, {wxSTC_SH_SCALAR, T::Variable}, {wxSTC_SH_PARAM, T::Variable},
+    {wxSTC_SH_BACKTICKS, T::String}, {wxSTC_SH_HERE_DELIM, T::Annotation}, {wxSTC_SH_HERE_Q, T::String}};
+
+// Markdown & log diwarnai LineStyler, bukan lexer Scintilla.
+const std::vector<StyleMap> kMarkdownStyles = {
+    {markdown::Heading, T::Keyword, kBold}, {markdown::Strong, T::Default, kBold},
+    {markdown::Emphasis, T::Default, kItalic}, {markdown::StrongEmphasis, T::Default, kBold | kItalic},
+    {markdown::Strike, T::Dim}, {markdown::Code, T::String}, {markdown::CodeBlock, T::Default, kBlock},
+    {markdown::Fence, T::Dim, kBlock}, {markdown::Link, T::Function}, {markdown::Url, T::Dim},
+    {markdown::Marker, T::Operator}, {markdown::Quote, T::Dim, kItalic}, {markdown::Html, T::Tag},
+    {markdown::Comment, T::Comment}, {markdown::Rule, T::Dim}, {markdown::FrontKey, T::Property}};
+
+const std::vector<StyleMap> kLogStyles = {
+    {logfile::Dim, T::Dim}, {logfile::String, T::String}, {logfile::Info, T::Function},
+    {logfile::Warn, T::Type, kBold}, {logfile::Error, T::Error, kBold}};
+
 const std::vector<int> kCppComment = {wxSTC_C_COMMENT, wxSTC_C_COMMENTLINE, wxSTC_C_COMMENTDOC,
                                       wxSTC_C_COMMENTLINEDOC, wxSTC_C_COMMENTDOCKEYWORD,
                                       wxSTC_C_COMMENTDOCKEYWORDERROR, wxSTC_C_TASKMARKER};
@@ -120,7 +141,7 @@ const std::vector<int> kHtmlString = {wxSTC_H_DOUBLESTRING, wxSTC_H_SINGLESTRING
 
 std::vector<LangDef> BuildTable() {
     std::vector<LangDef> v;
-    v.push_back({LangId::Plain, "Plain Text", "txt text log md", wxSTC_LEX_NULL, IndentFamily::None, 4,
+    v.push_back({LangId::Plain, "Plain Text", "txt text", wxSTC_LEX_NULL, IndentFamily::None, 4,
                  nullptr, nullptr, nullptr, {}, {}, {}, {}, {}, {}});
     v.push_back({LangId::Java, "Java", "java", wxSTC_LEX_CPP, IndentFamily::Brace, 4, "//", "/*", "*/",
                  {kw::javaWords, kw::javaTypes},
@@ -189,6 +210,20 @@ std::vector<LangDef> BuildTable() {
                  {wxSTC_JSON_STRING, wxSTC_JSON_STRINGEOL, wxSTC_JSON_PROPERTYNAME, wxSTC_JSON_URI,
                   wxSTC_JSON_COMPACTIRI, wxSTC_JSON_ESCAPESEQUENCE},
                  {wxSTC_JSON_OPERATOR}});
+    v.push_back({LangId::Markdown, "Markdown", "md markdown mdown mkd", wxSTC_LEX_CONTAINER, IndentFamily::None, 2,
+                 nullptr, "<!--", "-->", {}, {}, kMarkdownStyles, {markdown::Comment}, {}, {}});
+    v.push_back({LangId::Shell, "Shell", "sh bash zsh ksh", wxSTC_LEX_BASH, IndentFamily::Shell, 2, "#", nullptr,
+                 nullptr, {kw::shellWords},
+                 {{"fold", "1"}, {"fold.compact", "0"}, {"fold.comment", "1"},
+                  {"lexer.bash.styling.inside.string", "1"}, {"lexer.bash.styling.inside.backticks", "1"},
+                  {"lexer.bash.styling.inside.parameter", "1"}, {"lexer.bash.styling.inside.heredoc", "1"},
+                  {"lexer.bash.command.substitution", "1"}},
+                 kShellStyles, {wxSTC_SH_COMMENTLINE},
+                 {wxSTC_SH_STRING, wxSTC_SH_CHARACTER, wxSTC_SH_PARAM, wxSTC_SH_BACKTICKS, wxSTC_SH_HERE_DELIM,
+                  wxSTC_SH_HERE_Q},
+                 {wxSTC_SH_OPERATOR}});
+    v.push_back({LangId::Log, "Log", "log", wxSTC_LEX_CONTAINER, IndentFamily::None, 4, nullptr, nullptr, nullptr,
+                 {}, {}, kLogStyles, {}, {}, {}});
     return v;
 }
 
@@ -251,8 +286,34 @@ LangId GuessSqlDialect(const char* text, size_t len, LangId fallback) {
     return my > pg ? LangId::MySQL : LangId::PostgreSQL;
 }
 
+Shebang ParseShebang(const char* head, size_t len) {
+    Shebang r;
+    if (len < 3 || head[0] != '#' || head[1] != '!') return r;
+    std::string line(head + 2, std::min<size_t>(len - 2, 254));
+    line.resize(std::min(line.size(), line.find_first_of("\r\n")));
+    std::istringstream in(line);
+    std::vector<std::string> words;
+    for (std::string w; in >> w;) words.push_back(w);
+    size_t k = 0;
+    const auto base = [](const std::string& p) { return p.substr(p.find_last_of('/') + 1); };
+    if (!words.empty() && base(words[0]) == "env")  // lewati opsi env dan NAMA=nilai
+        for (k = 1; k < words.size() && (words[k][0] == '-' || words[k].find('=') != std::string::npos);) ++k;
+    if (k >= words.size()) return r;
+    if (words[k].find('/') != std::string::npos) r.path = words[k];
+    r.program = base(words[k]);
+    r.args.assign(words.begin() + k + 1, words.end());
+    return r;
+}
+
+bool IsShellProgram(const std::string& program) {
+    for (const char* s : {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"})
+        if (program == s) return true;
+    return false;
+}
+
 LangId DetectLang(const wxString& path, const char* head, size_t len, LangId sqlFallback) {
-    wxString ext = wxFileName(path).GetExt().Lower();
+    const wxFileName fn(path);
+    const wxString ext = fn.GetExt().Lower();
     if (ext == "sql") return GuessSqlDialect(head, len, sqlFallback);
     if (!ext.empty()) {
         for (const LangDef& d : Table()) {
@@ -260,14 +321,17 @@ LangId DetectLang(const wxString& path, const char* head, size_t len, LangId sql
             if (list.Find(" " + ext + " ") != wxNOT_FOUND) return d.id;
         }
     }
+    const wxString name = fn.GetFullName().Lower();
+    if (name.Contains(".log.")) return LangId::Log;  // log yang sudah dirotasi: app.log.1, app.log.2026-12-25
+    for (const char* s : {".bashrc", ".bash_profile", ".bash_aliases", ".bash_logout", ".profile", ".zshrc", ".zshenv",
+                          ".zprofile", ".zlogin", ".zlogout"})
+        if (name == s) return LangId::Shell;
     // Shebang untuk skrip tanpa ekstensi.
-    if (len > 2 && head[0] == '#' && head[1] == '!') {
-        std::string first(head, std::min<size_t>(len, 128));
-        first = first.substr(0, first.find('\n'));
-        if (first.find("python") != std::string::npos) return LangId::Python;
-        if (first.find("node") != std::string::npos) return LangId::JavaScript;
-        if (first.find("php") != std::string::npos) return LangId::PHP;
-    }
+    const std::string program = ParseShebang(head, len).program;
+    if (program.find("python") != std::string::npos) return LangId::Python;
+    if (program.find("node") != std::string::npos) return LangId::JavaScript;
+    if (program.find("php") != std::string::npos) return LangId::PHP;
+    if (IsShellProgram(program)) return LangId::Shell;
     return LangId::Plain;
 }
 

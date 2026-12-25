@@ -9,6 +9,9 @@
 // tidak pernah dibaca, disalin, atau disimpan oleh turboIDE.
 namespace auth {
 
+// Perintah login resmi yang langsung membuka browser; "" = CLI-nya menanyakan sendiri saat dijalankan.
+wxString LoginArguments(AiProvider p);
+
 enum State { Unknown = -1, LoggedOut = 0, LoggedIn = 1 };
 
 // Keluaran `claude auth status --json` / `codex login status` → State.

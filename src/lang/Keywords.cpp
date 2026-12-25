@@ -127,4 +127,12 @@ const char* const dartTypes =
     "TextButton OutlinedButton IconButton Icon Icons Colors Color Theme ThemeData Navigator MaterialPageRoute "
     "Key GlobalKey ValueKey TextEditingController FutureBuilder StreamBuilder ChangeNotifier";
 
+// Kata kunci + perintah bawaan bash, dan beberapa milik zsh. Lexer-nya hanya mewarnai yang berada di posisi perintah.
+const char* const shellWords =
+    "if then elif else fi for while until do done case esac in select function time coproc "
+    "alias autoload bg bind bindkey break builtin caller cd command compgen complete compopt continue declare "
+    "dirs disown echo emulate enable eval exec exit export false fc fg getopts hash help history jobs kill let "
+    "local logout mapfile popd print printf pushd pwd read readarray readonly return set setopt shift shopt "
+    "source suspend test times trap true type typeset ulimit umask unalias unset unsetopt wait zmodload zstyle";
+
 }  // namespace kw

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 # macOS 11+ (harus diset sebelum project()); berlaku juga untuk wxWidgets.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS")
-project(turboIDE VERSION 1.1.1 LANGUAGES C CXX)
+project(turboIDE VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,11 +63,14 @@ set(TURBO_SOURCES
   src/app/MainFrame.cpp
   src/app/MainFrameBuild.cpp
   src/app/MainFrameGit.cpp
+  src/app/SelfTest.cpp
   src/editor/EditorView.cpp
   src/editor/Indent.cpp
+  src/editor/ShellIndent.cpp
   src/editor/FileIO.cpp
   src/lang/Languages.cpp
   src/lang/Keywords.cpp
+  src/lang/LineStyler.cpp
   src/theme/Theme.cpp
   src/build/Toolchains.cpp
   src/build/ErrorParser.cpp
@@ -83,14 +86,21 @@ set(TURBO_SOURCES
   src/ui/Dialogs.cpp
   src/ai/SseParser.cpp
   src/ai/ApiBackend.cpp
-  src/ai/CliBackend.cpp
+  src/ai/AgentRef.cpp
   src/ai/AuthStatus.cpp
   src/git/Git.cpp
   src/git/GitDialogs.cpp
   src/git/GitHistory.cpp
   src/ai/ChatView.cpp
+  src/ai/ChatBox.cpp
   src/ai/AiPanel.cpp
   src/ai/LoginDialog.cpp
+  src/term/CharWidth.cpp
+  src/term/VtScreen.cpp
+  src/term/TermInput.cpp
+  src/term/TermText.cpp
+  src/term/Shell.cpp
+  src/term/TermView.cpp
   src/util/Paths.cpp
   src/util/Config.cpp
   src/util/Secrets.cpp
@@ -105,9 +115,11 @@ if(APPLE)
   set_source_files_properties(resources/macos/turboIDE.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
 if(WIN32)
-  list(APPEND TURBO_SOURCES resources/windows/turboide.rc resources/windows/turboide.manifest)
+  list(APPEND TURBO_SOURCES src/term/Pty_win.cpp resources/windows/turboide.rc resources/windows/turboide.manifest)
   set_source_files_properties(resources/windows/turboide.rc PROPERTIES
     OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/resources/windows/turboide.ico)
+else()
+  list(APPEND TURBO_SOURCES src/term/Pty_unix.cpp)
 endif()
 
 add_executable(turboIDE WIN32 MACOSX_BUNDLE ${TURBO_SOURCES})
@@ -123,6 +135,10 @@ else()
 endif()
 if(WIN32)
   target_link_libraries(turboIDE PRIVATE psapi shell32)
+elseif(NOT APPLE)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)  # sudah dibutuhkan GTK; di sini untuk headernya
+  target_link_libraries(turboIDE PRIVATE PkgConfig::GLIB)
 endif()
 if(APPLE)
   target_link_libraries(turboIDE PRIVATE "-framework Cocoa")
@@ -184,7 +200,7 @@ file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/dist" TURBO_DIST_DIR)
 file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/resources/THIRD_PARTY_NOTICES.txt" TURBO_NOTICES)
 file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/resources/windows/turboide.ico" TURBO_ICON)
 set(TURBO_ISS_ASSOC "")
-foreach(ext java py pyw php html htm js mjs cjs rs dart sql yaml yml json jsonc txt md)
+foreach(ext java py pyw php html htm js mjs cjs rs dart sql yaml yml json jsonc md sh log txt)
   string(APPEND TURBO_ISS_ASSOC
     "Root: HKA; Subkey: \"Software\\Classes\\Applications\\{#AppExe}\\SupportedTypes\"; ValueType: string; ValueName: \".${ext}\"; ValueData: \"\"; Tasks: openwith\n"
     "Root: HKA; Subkey: \"Software\\Classes\\.${ext}\\OpenWithList\\{#AppExe}\"; Flags: uninsdeletekey; Tasks: openwith\n")
@@ -213,9 +229,10 @@ if(TURBO_TESTS)
   add_executable(turbo_tests
     tests/UnitTests.cpp
     src/build/BuildPlan.cpp src/build/ErrorParser.cpp src/build/Toolchains.cpp src/build/SshTunnel.cpp
-    src/lang/Languages.cpp src/lang/Keywords.cpp
-    src/editor/Indent.cpp src/editor/EditorView.cpp src/editor/FileIO.cpp
-    src/theme/Theme.cpp src/ai/SseParser.cpp src/ai/AuthStatus.cpp src/git/Git.cpp
+    src/lang/Languages.cpp src/lang/Keywords.cpp src/lang/LineStyler.cpp
+    src/editor/Indent.cpp src/editor/ShellIndent.cpp src/editor/EditorView.cpp src/editor/FileIO.cpp
+    src/theme/Theme.cpp src/ai/SseParser.cpp src/ai/AuthStatus.cpp src/ai/AgentRef.cpp src/git/Git.cpp
+    src/term/CharWidth.cpp src/term/VtScreen.cpp src/term/TermInput.cpp src/term/TermText.cpp
     src/util/Paths.cpp src/util/Config.cpp src/util/Secrets.cpp src/util/ShellEnv.cpp src/util/Json.cpp
     third_party/yyjson/yyjson.c)
   target_include_directories(turbo_tests PRIVATE src third_party)

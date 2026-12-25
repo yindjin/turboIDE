@@ -25,4 +25,5 @@ extern const char* const dartPrimary;
 extern const char* const dartSecondary;
 extern const char* const dartTertiary;
 extern const char* const dartTypes;
+extern const char* const shellWords;
 }

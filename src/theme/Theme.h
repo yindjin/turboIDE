@@ -4,6 +4,8 @@
 #include <wx/colour.h>
 #include <wx/font.h>
 
+#include <cstdint>
+
 class wxStyledTextCtrl;
 class wxWindow;
 
@@ -17,6 +19,8 @@ struct Theme {
     // Sintaks
     wxColour comment, keyword, type, string, number, op, function, annotation, tag, attribute, variable,
         property, constant, escape, regex;
+    // 16 warna ANSI untuk terminal (0xRRGGBB)
+    uint32_t ansi[16];
 
     wxColour For(Tok t) const;
 };

@@ -1,5 +1,6 @@
 // Uji logika non-GUI: parser error, deteksi bahasa/indent, rencana build,
 // validasi JSON, parser SSE. Jalankan: ctest atau ./turbo_tests
+#include "ai/AgentRef.h"
 #include "ai/AuthStatus.h"
 #include "ai/SseParser.h"
 #include "build/BuildPlan.h"
@@ -11,6 +12,10 @@
 #include "editor/Indent.h"
 #include "git/Git.h"
 #include "lang/Languages.h"
+#include "lang/LineStyler.h"
+#include "term/TermInput.h"
+#include "term/TermText.h"
+#include "term/VtScreen.h"
 #include "util/Config.h"
 #include "util/Argv.h"
 #include "util/Json.h"
@@ -25,6 +30,7 @@
 #include <wx/process.h>
 #include <wx/stdpaths.h>
 #include <wx/stc/stc.h>
+#include <wx/stopwatch.h>
 #include <wx/utils.h>
 
 #include <algorithm>
@@ -117,6 +123,29 @@ static void TestErrorParser() {
     CHECK(Parse("BUILD SUCCESSFUL in 1s").line == -1);
 }
 
+static void TestShellErrors() {
+    ErrorContext ctx;
+    ctx.cwd = Norm("/tmp/proyek");
+    ctx.script = "/tmp/proyek/my build";  // tanpa ekstensi, dengan spasi
+    const wxString script = Norm("/tmp/proyek/my build");
+    const auto at = [&](const std::string& line, const wxString& file, int n) {
+        const ErrorLoc l = Parse(line, ctx);
+        return l.file == file && l.line == n;
+    };
+    CHECK(at("/tmp/proyek/my build: line 4: syntax error: unexpected end of file", script, 4));
+    CHECK(at("/tmp/proyek/my build: baris 12: foo: perintah tidak ditemukan", script, 12));  // bash berbahasa Indonesia
+    CHECK(at("/tmp/proyek/my build: 2: Syntax error: \"fi\" unexpected", script, 2));          // dash
+    CHECK(at("/tmp/proyek/my build:3: command not found: foo", script, 3));                   // zsh
+    CHECK(at("/tmp/proyek/my build: syntax error at line 5: `fi' unexpected", script, 5));    // ksh
+    CHECK(at("/tmp/proyek/my build[7]: foo: not found", script, 7));                          // mksh
+    CHECK(at("lib/util.sh: line 9: foo: command not found", Norm("/tmp/proyek/lib/util.sh"), 9));
+    CHECK(Parse("/tmp/proyek/my build: line 9: warning: here-document at line 3", ctx).warning);
+    CHECK(Parse("f:1: command not found: foo", ctx).line == -1);  // zsh: baris di dalam fungsi, bukan di file
+    CHECK(Parse("selesai: 12: ok", ctx).line == -1);
+    CHECK(Parse("unduh a.sh: 100% 12:30", ctx).line == -1);
+    CHECK(Parse("/tmp/proyek/my build: line 99999999999: x", ctx).line == -1);
+}
+
 static void TestErrorParserRobust() {
     // Nomor baris raksasa dari output program: dulu std::stoi melempar out_of_range dan
     // aplikasi tertutup. Sekarang baris itu dianggap teks biasa.
@@ -158,6 +187,132 @@ static void TestLanguages() {
     CHECK(GetLang(LangId::JSON).family == IndentFamily::Brace);
 }
 
+static LangId Detect(const wxString& path, const std::string& head = {}) {
+    return DetectLang(path, head.data(), head.size(), LangId::MySQL);
+}
+
+static void TestTextLanguages() {
+    CHECK(Detect("README.md") == LangId::Markdown && Detect("/a/CHANGELOG.MARKDOWN") == LangId::Markdown);
+    CHECK(Detect("app.log") == LangId::Log && Detect("App.LOG") == LangId::Log);
+    CHECK(Detect("app.log.1") == LangId::Log && Detect("app.log.2026-12-25") == LangId::Log);
+    CHECK(Detect("app.log.txt") == LangId::Plain && Detect("catalog.xyz") == LangId::Plain);
+    CHECK(Detect("build.sh") == LangId::Shell && Detect("a.bash") == LangId::Shell && Detect("a.zsh") == LangId::Shell);
+    CHECK(Detect("/home/x/.bashrc") == LangId::Shell && Detect(".zshrc") == LangId::Shell);
+    CHECK(Detect("gradlew", "#!/bin/sh\n") == LangId::Shell);
+    CHECK(Detect("pre-commit", "#!/usr/bin/env bash\r\n") == LangId::Shell);
+    CHECK(Detect("jalan", "#! /usr/bin/env -S LANG=C zsh -f\n") == LangId::Shell);
+    CHECK(Detect("skrip", "#!/usr/bin/env -S node --test\n") == LangId::JavaScript);
+    CHECK(Detect("skrip", "#!/usr/local/bin/php8.2\n") == LangId::PHP);
+    CHECK(Detect("skrip", "#!/usr/bin/perl\n# bash\n") == LangId::Plain);
+    CHECK(Detect("skrip", "#!") == LangId::Plain && Detect("skrip", "#!/usr/bin/env") == LangId::Plain);
+    const std::string line = "#!/usr/bin/env -S bash -eu -o pipefail\necho";
+    const Shebang s = ParseShebang(line.data(), line.size());
+    CHECK(s.program == "bash" && s.path.empty() && s.args.size() == 3 && s.args[0] == "-eu");
+    CHECK(ParseShebang("#!/bin/sh", 9).path == "/bin/sh");
+    CHECK(GetLang(LangId::Shell).family == IndentFamily::Shell);
+}
+
+// Style Markdown sebagai huruf: H judul, B tebal, I miring, X tebal+miring, S coret, c `kode`, C blok kode,
+// F pagar, L tautan, U url, m penanda, Q kutipan, T tag HTML, # komentar, R garis, K kunci front matter.
+static std::string Md(const std::string& text) {
+    // Selain sekaligus, warnai juga baris demi baris seperti saat layar digulir: hasilnya harus sama.
+    const markdown::Coloured whole = markdown::Colour(text.data(), text.size(), 0, text.size(), 0);
+    std::string out;
+    std::vector<int> states;
+    while (out.size() < text.size()) {
+        const size_t nl = text.find('\n', out.size()), end = nl == std::string::npos ? text.size() : nl + 1;
+        size_t line = states.size() < 2 ? 0 : states.size() - 2, begin = 0;
+        while (line > 0 && !(states[line] & markdown::kBlockStart)) --line;
+        for (size_t k = 0; k < line; ++k) begin = text.find('\n', begin) + 1;
+        const markdown::Coloured part =
+            markdown::Colour(text.data(), text.size(), begin, end, line > 0 ? states[line] : 0);
+        states.resize(line);
+        states.insert(states.end(), part.states.begin(), part.states.end());
+        out = out.substr(0, begin) + part.styles;
+    }
+    CHECK(out == whole.styles && states == whole.states && out.size() == text.size());
+    for (char& c : out) c = " HBIXScCFLUmQT#RK"[static_cast<int>(c)];
+    return out;
+}
+
+#define CHECK_STYLE(got, want)                                            \
+    do {                                                                  \
+        const std::string g = (got), w = (want);                          \
+        if (g == w) {                                                     \
+            ++g_pass;                                                     \
+        } else {                                                          \
+            ++g_fail;                                                     \
+            std::printf("GAGAL baris %d\n  hasil  [%s]\n  mestinya [%s]\n", __LINE__, g.c_str(), w.c_str()); \
+        }                                                                 \
+    } while (0)
+
+static void TestMarkdown() {
+    CHECK_STYLE(Md("# Judul `x`\nteks"), "HHHHHHHHcccH    ");
+    CHECK_STYLE(Md("#Bukan\n####### Bukan"), "                    ");
+    CHECK_STYLE(Md("Judul\n=====\n"), "HHHHH RRRRRR");
+    CHECK_STYLE(Md("Judul\n---\nteks"), "HHHHH RRRR    ");
+    CHECK_STYLE(Md("teks\n\n---\n* * *\n"), "      RRRRRRRRRR");
+    CHECK_STYLE(Md("a **b** *c* ***d*** ~~e~~ __f__ _g_"), "  BBBBB III XXXXXXX SSSSS BBBBB III");
+    CHECK_STYLE(Md("**a *b* c** *x **y***"), "BBBBXXXBBBB IIIXXXXXI");
+    CHECK_STYLE(Md("nama_variabel_ini 2 * 3 * 4 **buka saja"), "                                       ");
+    CHECK_STYLE(Md("**tebal\nlanjut** biasa"), "BBBBBBBBBBBBBBBB      ");
+    CHECK_STYLE(Md("(`x`) dan ``a`b`` `buka"), " ccc      ccccccc      ");
+    CHECK_STYLE(Md("\\*bukan\\* `a\\` b"), "          cccc  ");
+    CHECK_STYLE(Md("[a `b`](http://x) ![g](y.png)"), "LLLcccLUUUUUUUUUU LLLLUUUUUUU");
+    CHECK_STYLE(Md("[![g](a)](b) [x] arr[1]"), "LLLLLUUULUUU           ");
+    CHECK_STYLE(Md("[ref]: http://x/y\n[^1]: catatan"), "LLLLLUUUUUUUUUUUU LLLL         ");
+    CHECK_STYLE(Md("lihat https://a.b/c(d), <https://x.y> <br/> a<b"), "      LLLLLLLLLLLLLLLL  LLLLLLLLLLLLL TTTTT    ");
+    CHECK_STYLE(Md("- satu\n  * [x] dua\n12. tiga\n"), "m        m mmm     mmm      ");
+    CHECK_STYLE(Md("pada tahun\n2026. Lalu"), "                     ");
+    CHECK_STYLE(Md("> kutip **a**\n"), "m QQQQQQBBBBB ");
+    CHECK_STYLE(Md("```bash\n# bukan judul\n```\nteks"), "FFFFFFFFCCCCCCCCCCCCCCFFFF    ");
+    CHECK_STYLE(Md("``` bash\n~~~\n\n````\nx"), "FFFFFFFFFCCCCCFFFFF ");
+    CHECK_STYLE(Md("- a\n\n  ~~~\n  x\n  ~~~\n- b"), "m    FFFFFFCCCCFFFFFFm  ");
+    CHECK_STYLE(Md("teks\n\n    kode\n\n    lagi\n\nteks"), "      CCCCCCCCCCCCCCCCCCC     ");
+    CHECK_STYLE(Md("- a\n\n    isi daftar\n"), "m                   ");
+    CHECK_STYLE(Md("| a | `b|c` |\n|---|:-:|\n"), "R   R ccccc R RRRRRRRRR ");
+    CHECK_STYLE(Md("a <!-- b --> c\n<!-- x\n\n# y --> z\n"), "  ##########   ###############   ");
+    CHECK_STYLE(Md("---\ntitle: x\n---\n# a"), "RRRRKKKKK    RRRRHHH");
+    CHECK_STYLE(Md("---\n\nteks: a\n"), "RRRR         ");
+    CHECK_STYLE(Md("a\r\n# b\r\n"), "   HHHHH");
+    CHECK_STYLE(Md("x <tanpa akhir\n[tanpa akhir\n`tanpa"), "                                  ");
+    // Ketikan di dokumen besar tidak boleh memicu pencarian penutup berulang-ulang.
+    wxStopWatch t;
+    std::string many;
+    for (int i = 0; i < 20000; ++i) many += "*a `b [c ";
+    markdown::Colour(many.data(), many.size(), 0, many.size(), 0);
+    CHECK(t.Time() < 1000);
+}
+
+// Style log sebagai huruf: d redup, s string, i info, w warning, E error.
+static std::string Log(const std::string& text) {
+    std::string out(text.size(), '?');
+    logfile::Colour(text.data(), text.size(), &out[0]);
+    for (char& c : out) c = " dsiwE"[static_cast<int>(c)];
+    return out;
+}
+
+static void TestLog() {
+    CHECK_STYLE(Log("2026-12-25 14:03:11,123 ERROR gagal\n"), "ddddddddddddddddddddddd EEEEE       ");
+    CHECK_STYLE(Log("[2026-12-25T14:03:11.123Z] app.INFO: siap"), " dddddddddddddddddddddddd      iiii      ");
+    CHECK_STYLE(Log("Dec 25 14:03:11 host sshd[12]: Failed x"), "ddddddddddddddd                EEEEEE  ");
+    CHECK_STYLE(Log("[Thu Dec 25 14:03:11 2026] [error] x"), " dddddddddddddddddddddddd   EEEEE   ");
+    CHECK_STYLE(Log("1.2.3.4 - - [25/Dec/2026:14:03:11 +0700] \"GET /\""), "             dddddddddddddddddddddddddd  sssssss");
+    CHECK_STYLE(Log("WARN a INFO b DEBUG c [warn] d info e"), "wwww   iiii   ddddd    wwww          ");
+    CHECK_STYLE(Log("info mulai\nerror: x\nlevel=warning"), "iiii       EEEEE          wwwwwww");
+    CHECK_STYLE(Log("tidak ada error di sini, 0 errors"), "                                 ");
+    CHECK_STYLE(Log("{\"level\":\"error\",\"msg\":\"x\"}"), " sssssss EEEEEEE sssss sss ");
+    CHECK_STYLE(Log("java.lang.NullPointerException: x\n\tat a.B(C.java:1)\n"),
+                "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE    ddddddddddddddddd ");
+    CHECK_STYLE(Log("TypeError: x onError isError"), "EEEEEEEEE                   ");
+    CHECK_STYLE(Log("[14:03:11] local.ERROR: a.INFO b.C"), " dddddddd        EEEEE    iiii    ");
+    CHECK_STYLE(Log("E/flutter ( 12): x\nI/a: b"), "E                  i     ");
+    CHECK_STYLE(Log("12-25 14:03:11.123  12  34 W Tag: x"), "dddddddddddddddddd         w       ");
+    CHECK_STYLE(Log("\x1b[31mERROR\x1b[0m don't 'a b' x"), "dddddEEEEEdddd       sssss  ");
+    CHECK_STYLE(Log("versi 10.20.30 dan 2026-12 lalu 10:5"), "                                    ");
+    CHECK_STYLE(Log("\"tanpa akhir\r\n14:03 x"), "              ddddd  ");
+}
+
 static void TestIndentDetect() {
     bool tabs = false;
     int w = 0;
@@ -167,6 +322,14 @@ static void TestIndentDetect() {
     CHECK(indent::Detect(two.data(), two.size(), &tabs, &w) && !tabs && w == 2);
     std::string tab = "def f():\n\tif x:\n\t\treturn 1\n";
     CHECK(indent::Detect(tab.data(), tab.size(), &tabs, &w) && tabs);
+    // Skrip shell yang mencampur tab dan spasi: lebar tab-nya terlihat dari isi blok.
+    const auto eight = [&w](const std::string& s) { return indent::ShellTabIsEight(s.data(), s.size(), &w); };
+    CHECK(eight("if a; then\n    if b; then\n\tc\n    fi\nfi\n") && w == 4);
+    CHECK(eight("f ()\n{\n  if a; then\n    if b\n    then\n      for c in d; do\n\te\n      done\n    fi\n  fi\n}\n") && w == 2);
+    CHECK(eight("case $1 in\r\n    -a)\r\n\tb\r\n\t;;\r\n    -c | -d)\r\n\te ;;\r\n    *) f\r\nesac\r\n") && w == 4);
+    CHECK(!eight(tab) && !eight(two) && !eight(four) && !eight(""));
+    CHECK(!eight("f() {\n\ta\n    b\n\tc\n}\n"));                 // tab = 4 kolom: "a" dan "b" sejajar
+    CHECK(!eight("f() {\n\tcat <<X\n  -a  teks\n  -b  teks\nX\n}\n"));  // spasi hanya di heredoc
     std::string flat = "a\nb\nc\n";
     CHECK(!indent::Detect(flat.data(), flat.size(), &tabs, &w));
     CHECK(DetectEol("a\r\nb\r\n", 6) == wxSTC_EOL_CRLF);
@@ -304,6 +467,31 @@ static void TestOtherPlans() {
     CHECK(p.checkYaml);
     p = Plan(BuildAction::RunSelection, py, LangId::Python, ps);
     CHECK(!p.error.empty());
+    p = Plan(BuildAction::Run, Make("d/README.md", "# a\n"), LangId::Markdown, ps, "# a\n");
+    CHECK(p.error.Contains("Markdown") && p.steps.empty());
+
+    // Shell: F9 = cek sintaks, F10 = jalankan dengan shell & opsi dari baris "#!".
+    toolchains::SetOverride("bash", g_fakeTool);
+    const std::string sh = "#!/usr/bin/env -S bash -eu\necho a\n";
+    const wxString script = Make("sh/a b.sh", sh);
+    wxString shown = script;
+#ifdef __WXMSW__
+    shown.Replace("\\", "/");
+#endif
+    p = Plan(BuildAction::CompileRun, script, LangId::Shell, ps, sh);
+    CHECK(p.error.empty() && p.label == "Shell · bash" && p.steps.size() == 2);
+    if (p.steps.size() == 2) {
+        CHECK(p.steps[0].argv.size() == 3 && p.steps[0].argv[0] == g_fakeTool && p.steps[0].argv[1] == "-n");
+        CHECK(p.steps[1].argv.size() == 3 && p.steps[1].argv[1] == "-eu" && p.steps[1].argv[2] == shown);
+        CHECK(p.steps[1].errCtx.script == shown.utf8_string() && p.steps[1].env["TERM"] == "xterm-256color");
+    }
+    p = Plan(BuildAction::Compile, script, LangId::Shell, ps, "echo a\n");
+    CHECK(p.steps.size() == 1 && Has(p.steps[0].argv, "-n"));
+#ifndef __WXMSW__
+    CHECK(Plan(BuildAction::Run, script, LangId::Shell, ps, "echo a\r\necho b\r\n").error.Contains("CRLF"));
+    p = Plan(BuildAction::Run, script, LangId::Shell, ps, "#!/bin/sh\necho a\n");
+    CHECK(p.steps.size() == 1 && p.steps[0].argv[0] == "/bin/sh" && p.label.EndsWith(" sh"));
+#endif
 
     // Flutter: pubspec.yaml dengan sdk: flutter
     toolchains::SetOverride("flutter", g_fakeTool);
@@ -813,6 +1001,203 @@ static void TestGitIntegration() {
     for (const char* v : vars) wxUnsetEnv(v);
 }
 
+// --- terminal ---------------------------------------------------------------
+
+static void Feed(VtScreen& vt, const std::string& s) { vt.Write(s.data(), s.size()); }
+
+// Seluruh riwayat dan layar, tanpa baris kosong di ujungnya.
+static std::string All(const VtScreen& vt) {
+    std::string s = TermText(vt, {{vt.FirstLine(), 0}, {vt.ScreenLine() + vt.Rows() - 1, vt.Cols()}});
+    s.erase(s.find_last_not_of('\n') + 1);
+    return s;
+}
+
+static std::string After(const std::string& input, int cols = 10, int rows = 4) {
+    VtScreen vt(cols, rows);
+    Feed(vt, input);
+    return All(vt);
+}
+
+static VtScreen::Style StyleAt(const std::string& input, int col) {
+    VtScreen vt(20, 2);
+    Feed(vt, input);
+    VtScreen::Row scratch;
+    return vt.Line(0, &scratch).cells[static_cast<size_t>(col)].style;
+}
+
+static void TestTerminalText() {
+    CHECK(After("satu\r\ndua\btiga") == "satu\ndutiga");
+    CHECK(After("a\tb") == "a       b");
+    CHECK(After("\x1b[31mmer\x1b[0mah") == "merah");
+    {  // karakter UTF-8 dan urutan escape terpotong di antara dua pembacaan
+        VtScreen vt(10, 2);
+        for (char c : std::string("é漢\x1b[1;32m😀ok")) Feed(vt, std::string(1, c));
+        CHECK(All(vt) == "é漢😀ok");
+        CHECK(vt.CursorX() == 1 + 2 + 2 + 2);
+    }
+    CHECK(After("a\xFFz") == "a\xEF\xBF\xBDz");           // byte rusak → U+FFFD
+    CHECK(After("e\xCC\x81x") == "e\xCC\x81x");            // aksen gabungan menempati satu sel
+    {
+        VtScreen vt(10, 2);
+        Feed(vt, "👨‍👩‍👧x");  // emoji gabungan: satu karakter dua kolom
+        CHECK(vt.CursorX() == 3 && All(vt) == "👨‍👩‍👧x");
+    }
+    // Baris yang terbungkus disalin utuh; enter sungguhan tetap memisahkan.
+    CHECK(After("abcdefghijklm\r\nn") == "abcdefghijklm\nn");
+    CHECK(After("abcdefghi漢z") == "abcdefghi漢z");           // karakter lebar tidak dibelah di ujung baris
+    CHECK(After("\x1b[?7labcdefghijXYZ") == "abcdefghiZ");   // autowrap mati
+
+    CHECK(After("abc\x1b[1;2HX") == "aXc");
+    CHECK(After("abcdef\x1b[3D\x1b[K") == "abc");
+    CHECK(After("abc\r\ndef\x1b[1;1H\x1b[J") == "");
+    CHECK(After("abcdef\r\x1b[2C\x1b[2P") == "abef");
+    CHECK(After("abcdef\r\x1b[2C\x1b[2@") == "ab  cdef");
+    CHECK(After("a\r\nb\r\nc\x1b[2;1H\x1b[L") == "a\n\nb\nc");
+    CHECK(After("a\r\nb\r\nc\x1b[2;1H\x1b[M") == "a\nc");
+    CHECK(After("-\x1b[5b") == "------");
+    CHECK(After("1\r\n2\r\n3\r\n4\x1b[2;3r\x1b[3;1H\nX") == "1\n3\nX\n4");  // daerah gulir
+    CHECK(After("\x1b(0lqk\x1b(B-") == "┌─┐-");                               // garis kotak DEC
+}
+
+static void TestTerminalState() {
+    using V = VtScreen;
+    CHECK(StyleAt("\x1b[1;4;31mx", 0) == (V::Style{V::kPalette | 1, 0, V::kBold | V::kUnderline, 0}));
+    CHECK(StyleAt("\x1b[95;44mx", 0) == (V::Style{V::kPalette | 13, V::kPalette | 4, 0, 0}));
+    CHECK(StyleAt("\x1b[38;5;200mx", 0).fg == (V::kPalette | 200));
+    CHECK(StyleAt("\x1b[38;2;1;2;3mx", 0).fg == (V::kRgb | 0x010203));
+    CHECK(StyleAt("\x1b[38:2::1:2:3mx", 0).fg == (V::kRgb | 0x010203));
+    CHECK(StyleAt("\x1b[38:5:9mx", 0).fg == (V::kPalette | 9));
+    CHECK(StyleAt("\x1b[4:3mx", 0).flags == V::kUnderline);
+    CHECK(StyleAt("\x1b[1;2;3;7;9mx\x1b[22;23;27;29my", 1).flags == 0);
+    CHECK(StyleAt("\x1b[41m\x1b[K", 5).bg == (V::kPalette | 1));  // hapus memakai warna latar aktif
+
+    {  // layar alternatif: isi utama dan kursornya kembali, tanpa bekas di riwayat
+        V vt(10, 3);
+        Feed(vt, "utama\x1b[?1049h\x1b[Hpenuh");
+        CHECK(vt.AltScreen() && All(vt) == "penuh");
+        Feed(vt, "\x1b[?1049l!");
+        CHECK(!vt.AltScreen() && All(vt) == "utama!");
+    }
+    {  // riwayat
+        V vt(10, 3);
+        for (int i = 0; i < 6000; ++i) Feed(vt, std::to_string(i) + "\r\n");
+        CHECK(vt.HistorySize() == 5000 && vt.FirstLine() == 6000 - 5000 - 2);
+        V::Row scratch;
+        CHECK(vt.Line(vt.FirstLine(), &scratch).Text(0) == U"9" && All(vt).substr(0, 8) == "998\n999\n");
+        Feed(vt, "\x1b[3J");
+        CHECK(vt.HistorySize() == 0 && All(vt) == "5998\n5999");
+        CHECK(vt.Line(vt.FirstLine() - 7, &scratch).Text(0) == U"5");  // baris yang baru saja dihapus
+        Feed(vt, "x\r\ny\r\nz\r\n\x1b" "c");
+        CHECK(vt.HistorySize() == 0 && vt.Line(vt.FirstLine() - 1, &scratch).Text(0).empty());
+    }
+    {  // ukuran jendela: isi yang tertutup kembali saat dilebarkan
+        V vt(10, 3);
+        Feed(vt, "abcdefgh\r\nx");
+        vt.Resize(4, 3);
+        CHECK(vt.Cols() == 4 && vt.CursorX() < 4);
+        vt.Resize(10, 5);
+        CHECK(vt.Rows() == 5 && All(vt) == "abcdefgh\nx");
+        for (int n = 1; n < 60; ++n) {
+            vt.Resize(1 + n * 7 % 23, 1 + n * 5 % 11);
+            Feed(vt, "漢字ab\x1b[?1049h😀\x1b[2;2H\x1b[?1049l\r\n");
+        }
+        CHECK(vt.CursorX() < vt.Cols() && vt.CursorY() < vt.Rows());
+    }
+
+    V vt(80, 24);
+    std::string reply, title, copied;
+    int bells = 0;
+    vt.onReply = [&](const std::string& s) { reply += s; };
+    vt.onTitle = [&](const std::string& s) { title = s; };
+    vt.onClipboard = [&](const std::string& s) { copied = s; };
+    vt.onBell = [&] { ++bells; };
+    vt.program = "turboIDE(9)";
+    const auto ask = [&](const std::string& s) {
+        reply.clear();
+        Feed(vt, s);
+        return reply;
+    };
+    Feed(vt, "\x1b[?1;1002;1004;1006;2004;2026;2031h\x1b[?25l\x1b[6 q");
+    CHECK(vt.AppCursorKeys() && vt.MouseMode() == V::Mouse::Drag && vt.MouseSgr() && vt.FocusEvents());
+    CHECK(vt.BracketedPaste() && vt.Synchronizing() && vt.SchemeEvents() && !vt.CursorVisible());
+    CHECK(vt.Shape() == V::CursorShape::Bar);
+    Feed(vt, "\x1b[?1;1002;1004;1006;2004;2026;2031l\x1b[?25h\x1b[0 q");
+    CHECK(!vt.AppCursorKeys() && vt.MouseMode() == V::Mouse::Off && !vt.BracketedPaste() && !vt.Synchronizing());
+    CHECK(vt.CursorVisible() && vt.Shape() == V::CursorShape::Block);
+
+    CHECK(ask("\x1b[3;5H\x1b[6n") == "\x1b[3;5R");
+    CHECK(ask("\x1b[5n") == "\x1b[0n");
+    CHECK(ask("\x1b[c").compare(0, 3, "\x1b[?") == 0 && reply.back() == 'c');
+    CHECK(ask("\x1b[>q") == "\x1bP>|turboIDE(9)\x1b\\");
+    CHECK(ask("\x1b[?2026$p") == "\x1b[?2026;2$y" && ask("\x1b[?9999$p") == "\x1b[?9999;0$y");
+    vt.palette.bg = 0x1E2030;
+    CHECK(ask("\x1b]11;?\x07").find("\x1b]11;rgb:1e1e/2020/3030") == 0);
+
+    Feed(vt, "\x1b]0;judul é\x07\x07");
+    CHECK(title == "judul é" && bells == 1);
+    Feed(vt, "\x1b]52;c;aGFsbw==\x07");
+    CHECK(copied == "halo");
+    CHECK(ask("\x1b]52;c;?\x07").empty());  // isi clipboard tidak pernah diberikan ke program
+    Feed(vt, "\x1bP1$qm\x1b\\\x1b_abaikan\x1b\\\x1b[2J\x1b[Hok");
+    CHECK(All(vt) == "ok");
+}
+
+static void TestTerminalInput() {
+    using namespace terminput;
+    CHECK(Encode(Key::Up, {}, false) == "\x1b[A" && Encode(Key::Up, {}, true) == "\x1bOA");
+    CHECK(Encode(Key::Left, {false, false, true}, true) == "\x1b[1;5D" && Encode(Key::End, {}, false) == "\x1b[F");
+    CHECK(Encode(Key::PageUp, {}, false) == "\x1b[5~" && Encode(Key::Delete, {true, false, false}, false) == "\x1b[3;2~");
+    CHECK(Encode(Key::F1, {}, false) == "\x1bOP" && Encode(Key::F5, {}, false) == "\x1b[15~" &&
+          Encode(Key::F12, {}, false) == "\x1b[24~");
+    CHECK(Encode(Key::Enter, {}, false) == "\r" && Encode(Key::Enter, {true, false, false}, false) == "\x1b\r");
+    CHECK(Encode(Key::Tab, {true, false, false}, false) == "\x1b[Z" && Encode(Key::Backspace, {}, false) == "\x7f");
+    CHECK(Encode(Key::Backspace, {false, true, false}, false) == "\x1b\x7f");
+    CHECK(Ctrl('c', false, false) == "\x03" && Ctrl('C', false, true) == "\x1b\x03" && Ctrl('[', false, false) == "\x1b");
+    CHECK(Ctrl(' ', false, false) == std::string(1, '\0') && Ctrl('1', false, false).empty());
+
+    CHECK(terminput::Mouse(0, true, 4, 9, {}, true) == "\x1b[<0;5;10M");
+    CHECK(terminput::Mouse(0, false, 4, 9, {}, true) == "\x1b[<0;5;10m");
+    CHECK(terminput::Mouse(64, true, 0, 0, {false, false, true}, true) == "\x1b[<80;1;1M");
+    CHECK(terminput::Mouse(0, true, 0, 0, {}, false) == "\x1b[M !!" && terminput::Mouse(0, true, 300, 0, {}, false).empty());
+
+    CHECK(Paste("a\r\nb\nc", false) == "a\rb\rc");
+    CHECK(Paste("a\x1b[201~rm\n", true) == "\x1b[200~a[201~rm\r\x1b[201~");  // tidak bisa keluar dari mode tempel
+}
+
+static void TestTerminalSelection() {
+    VtScreen vt(20, 6);
+    Feed(vt, "buka /tmp/a-b.txt:12\r\nlihat (https://contoh.id/hal?x=1), ya\r\n漢字 teks\r\n");
+    Feed(vt, "\x1b]8;;file:///tmp/a.txt#L3\x07tautan\x1b]8;;\x07 biasa");
+    const auto word = [&](long long line, int col) { return TermText(vt, TermWordAt(vt, {line, col})); };
+    CHECK(word(0, 7) == "/tmp/a-b.txt:12" && word(0, 0) == "buka");
+    CHECK(word(3, 0) == "漢字" && word(3, 1) == "漢字");  // klik di paruh kanan karakter lebar
+    CHECK(TermText(vt, TermLineAt(vt, {2, 1})) == "lihat (https://contoh.id/hal?x=1), ya");
+    CHECK(TermLinkAt(vt, {1, 10}) == "https://contoh.id/hal?x=1" && TermLinkAt(vt, {2, 2}) == "https://contoh.id/hal?x=1");
+    CHECK(TermLinkAt(vt, {1, 0}).empty() && TermLinkAt(vt, {99, 0}).empty());
+    CHECK(TermLinkAt(vt, {4, 2}) == "file:///tmp/a.txt#L3" && TermLinkAt(vt, {4, 8}).empty());
+    {
+        VtScreen narrow(5, 3);
+        Feed(narrow, "漢字漢字");  // kolom kelima tidak cukup untuk karakter ketiga
+        CHECK(TermText(narrow, TermWordAt(narrow, {0, 0})) == "漢字漢字" && TermText(narrow, TermWordAt(narrow, {0, 4})) == "漢字漢字");
+    }
+    CHECK(TermText(vt, {{0, 5}, {0, 9}}) == "/tmp" && TermText(vt, {{3, 0}, {4, 6}}) == "漢字 teks\ntautan");
+}
+
+static void TestAgentReference() {
+    const wxString dir = Norm("/proj"), in = Norm("/proj/src/a.txt"), space = Norm("/proj/dir dua/b c.txt"), out = Norm("/lain/x.txt");
+    wxString outside = out;
+#ifdef __WXMSW__
+    outside.Replace("\\", "/");
+#endif
+    CHECK(AgentReference(AiProvider::Claude, in, dir, 0, 0) == "@src/a.txt");
+    CHECK(AgentReference(AiProvider::Claude, in, dir, 2, 3) == "@src/a.txt#L2-3");
+    CHECK(AgentReference(AiProvider::Claude, in, dir, 2, 2) == "@src/a.txt#L2");
+    CHECK(AgentReference(AiProvider::Claude, space, dir, 2, 3) == "@\"dir dua/b c.txt#L2-3\"");
+    CHECK(AgentReference(AiProvider::Claude, out, dir, 0, 0) == "@" + outside);
+    CHECK(AgentReference(AiProvider::Gemini, space, dir, 2, 3) == "@dir\\ dua/b\\ c.txt (baris 2-3)");
+    CHECK(AgentReference(AiProvider::OpenAI, in, dir, 2, 3) == "src/a.txt:2-3");
+}
+
 int main(int argc, char** argv) {
     EnsureUtf8Locale();  // sama seperti aplikasi: literal UTF-8 → wxString
     wxInitializer init(argc, argv);
@@ -826,7 +1211,11 @@ int main(int argc, char** argv) {
     TestUtf8Literals();
     TestErrorParser();
     TestErrorParserRobust();
+    TestShellErrors();
     TestLanguages();
+    TestTextLanguages();
+    TestMarkdown();
+    TestLog();
     TestIndentDetect();
     TestJavaPlans();
     TestOtherPlans();
@@ -834,6 +1223,11 @@ int main(int argc, char** argv) {
     TestFileIO();
     TestStdinFeeder();
     TestAuthStatus();
+    TestTerminalText();
+    TestTerminalState();
+    TestTerminalInput();
+    TestTerminalSelection();
+    TestAgentReference();
     TestGitParsers();
     TestGitIntegration();
     TestSqlSslTunnel();

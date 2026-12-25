@@ -7,18 +7,18 @@
 IDE native yang ringan untuk macOS, Windows, dan Linux — C++17 + wxWidgets + Scintilla.
 Tanpa Electron, tanpa JVM, tanpa LSP, tanpa proses latar.
 
-## Unduh & pasang (v1.1.1)
+## Unduh & pasang (v1.2.0)
 
 File siap pakai ada di folder [`release/`](release/) dan di halaman [Releases](https://github.com/yindjin/turboIDE/releases):
 
 | OS | File | Cara pasang |
 |---|---|---|
-| Windows 10/11 x64 | `turboIDE-1.1.1-windows-x64-setup.exe` | jalankan installer (bisa tanpa admin) |
-| macOS 11+ (Intel & Apple Silicon) | `turboIDE-1.1.1-macos-universal.dmg` | buka DMG, seret turboIDE ke Applications |
-| Linux x64 (Debian/Ubuntu) | `turboIDE-1.1.1-linux-amd64.deb` | `sudo apt install ./turboIDE-1.1.1-linux-amd64.deb` |
-| CachyOS, tanpa terminal | `turboIDE-1.1.1-x86_64.AppImage` | lewat [Package Installer](#cachyos-lewat-package-installer) |
-| CachyOS / Arch Linux x64 | `turboIDE-1.1.1-cachyos-arch-x86_64.pkg.tar.zst` | `sudo pacman -U ./turboIDE-1.1.1-cachyos-arch-x86_64.pkg.tar.zst` |
-| Linux x64 (lainnya) | `turboIDE-1.1.1-linux-x86_64.tar.gz` | ekstrak, jalankan `bin/turboIDE` (butuh GTK3) |
+| Windows 10/11 x64 | `turboIDE-1.2.0-windows-x64-setup.exe` | jalankan installer (bisa tanpa admin) |
+| macOS 11+ (Intel & Apple Silicon) | `turboIDE-1.2.0-macos-universal.dmg` | buka DMG, seret turboIDE ke Applications |
+| Linux x64 (Debian/Ubuntu) | `turboIDE-1.2.0-linux-amd64.deb` | `sudo apt install ./turboIDE-1.2.0-linux-amd64.deb` |
+| CachyOS, tanpa terminal | `turboIDE-1.2.0-x86_64.AppImage` | lewat [Package Installer](#cachyos-lewat-package-installer) |
+| CachyOS / Arch Linux x64 | `turboIDE-1.2.0-cachyos-arch-x86_64.pkg.tar.zst` | `sudo pacman -U ./turboIDE-1.2.0-cachyos-arch-x86_64.pkg.tar.zst` |
+| Linux x64 (lainnya) | `turboIDE-1.2.0-linux-x86_64.tar.gz` | ekstrak, jalankan `bin/turboIDE` (butuh GTK3) |
 
 Di Linux, `apt` dan `pacman` memasang library yang dibutuhkan sekalian. Update: unduh versi baru lalu jalankan
 perintah yang sama. Copot: `sudo apt remove turboide` atau `sudo pacman -R turboide`.
@@ -41,7 +41,7 @@ jadi tawaran *Install fuse2* di halaman itu boleh diabaikan. Proses pembukanya m
 berjalan; paket pacman tidak punya tambahan ini.
 
 **Panduan penggunaan** (PDF, Bahasa Indonesia, dengan screenshot): [`docs/panduan-turboIDE.pdf`](docs/panduan-turboIDE.pdf)
-— ikut juga di `release/` sebagai `turboIDE-1.1.1-panduan.pdf`. Perubahan tiap versi: [`docs/catatan-rilis.md`](docs/catatan-rilis.md).
+— ikut juga di `release/` sebagai `turboIDE-1.2.0-panduan.pdf`. Perubahan tiap versi: [`docs/catatan-rilis.md`](docs/catatan-rilis.md).
 
 ## Build & jalankan
 
@@ -96,12 +96,16 @@ Ikon untuk Windows, macOS, dan Linux di `resources/` dibuat dari `logo/turboIDE-
   go to line, UTF-8/UTF-16/Latin-1 + LF/CRLF, buka ulang sesi terakhir (tab dibaca dari disk saat diklik).
 - **Aman untuk file**: file yang sudah diubah program lain ditanyakan dulu sebelum ditimpa; simpan lewat
   symlink menulis ke file aslinya; file UTF-16 yang rusak/terpotong tidak dibuka (isinya tidak hilang).
+- **Panel Project selalu terkini**: file atau folder yang ditambah, dihapus, atau diganti namanya lewat Finder,
+  Dolphin, Explorer, atau terminal muncul sendiri dalam ±1 detik. Tab yang filenya diubah program lain dimuat ulang;
+  bila ada perubahan yang belum disimpan, ditanyakan dulu.
 - **Buka**: di macOS, ⌘O bisa memilih file maupun folder proyek; di Windows/Linux folder dibuka lewat
   *File › Open Folder…* (Ctrl+Shift+O).
 - **Tema**: Dark (Catppuccin Mocha) dan White (aksen Latte di atas putih), ganti instan (Ctrl+Alt+T).
 - **Compile & run** memakai toolchain yang sudah terpasang; output streaming + input stdin; klik baris error
   untuk lompat ke file:baris.
-- **AI Agent Box** (Ctrl+Shift+A) untuk Claude, Gemini, OpenAI.
+- **AI Agent Box** (Ctrl+Shift+A): `claude`, `gemini`, atau `codex` berjalan di dalam turboIDE, sama persis dengan
+  di terminal.
 - **Git** sederhana: create repository, clone, commit, pull, push, switch branch (GitHub/GitLab).
 
 ### Bahasa
@@ -119,6 +123,9 @@ Ikon untuk Windows, macOS, dan Linux di `resources/` dibuat dari `logo/turboIDE-
 | PostgreSQL | 4 | — | `psql -v ON_ERROR_STOP=1 -f -`, Ctrl+Enter = seleksi |
 | YAML | 2 | cek indentasi (tab dilarang) | sama |
 | JSON | 2 | validasi (yyjson), posisi error diklik | sama |
+| Shell | 2 | `bash -n` | `bash file` (shell dan opsinya dari baris `#!`) |
+| Markdown | 2 | — | — |
+| Log | — | — | — |
 
 **Java — 4 jenis build** (menu *Run › Java Build Tool*, disimpan per proyek):
 
@@ -137,6 +144,20 @@ Run dengan javac (dan rustc) selalu mengompilasi ulang dulu, jadi perubahan di f
 `dart run`). Device default = desktop OS ini (`macos` / `windows` / `linux`); ganti per proyek lewat
 *Run › Flutter Device…* (mis. `chrome` atau id dari `flutter devices`). File aktif yang punya `main()` sendiri
 dijalankan sebagai target (`-t`).
+
+**Shell** — `.sh`, `.bash`, `.zsh`, `.ksh`, `.bashrc` dan sejenisnya, serta skrip tanpa ekstensi yang berawalan `#!`.
+Shell dan opsinya diambil dari baris `#!` (`bash`, `sh`, `zsh`, `dash`, `ksh`); tanpa baris itu dipakai `bash`. Di Windows
+skrip dijalankan dengan Git Bash dari Git for Windows (`bash.exe` milik WSL dilewati). Outputnya bukan terminal, jadi
+program layar penuh seperti `vim` atau `top` tidak bisa dipakai di dalam skrip. Skrip baru selalu disimpan dengan akhir
+baris LF, juga di Windows, karena shell di Linux dan macOS menolak CRLF. Re-indent tidak menyentuh isi string dan
+heredoc; skrip lama yang mencampur tab dan spasi dikenali dan ditampilkan dengan tab 8 kolom.
+
+**Log** — `.log`, termasuk hasil rotasi seperti `app.log.1`. Waktu, tingkat (`ERROR`, `WARN`, `INFO`, `DEBUG`), exception,
+dan stack trace diwarnai untuk format yang umum (Log4j, syslog, nginx, Laravel, JSON, logcat, …). Log yang masih ditulis
+program lain bertambah sendiri tiap detik; di atas 20 MB, setelah penulisannya berhenti sejenak.
+
+**Markdown** — `.md` diwarnai langsung di editor: judul, tebal/miring, daftar, tugas `[x]`, tautan, tabel, kutipan, dan
+blok kode. Tidak ada preview, karena itu butuh mesin browser.
 
 `.sql` ditebak dialeknya dari isi (backtick/`AUTO_INCREMENT` → MySQL; `$$`/`SERIAL`/`::` → PostgreSQL),
 bisa diganti lewat status bar. Koneksi database diatur di *Run › Koneksi Database* (password di keychain OS):
@@ -157,24 +178,28 @@ bisa diganti lewat status bar. Koneksi database diatur di *Run › Koneksi Datab
 
 ### AI Agent Box
 
-Dua mode per provider (tombol **Login…**):
+Isi panelnya adalah terminal sungguhan yang menjalankan CLI resmi vendor di folder proyek: `claude` (Claude Code),
+`gemini` (Gemini CLI), atau `codex` (OpenAI Codex CLI). Tampilan, perintah `/`, izin mengedit file, dan pintasannya
+sama persis dengan mengetik `claude` di terminal, karena memang program yang sama di shell Anda sendiri; alias dan
+`PATH` dari `.zshrc` / `.bashrc` ikut berlaku.
 
-- **Akun langganan (paling mudah, tanpa API key)** — tombol *Login dengan claude.ai / ChatGPT / Google*
-  menjalankan login resmi CLI vendor di terminal: `claude auth login` dan `codex login` langsung membuka
-  halaman login di browser; di `gemini` pilih *Login with Google*. turboIDE mendeteksi login selesai
-  (`claude auth status`, `codex login status`, atau file kredensial Gemini CLI) lalu otomatis beralih ke
-  akun itu. Chat dijalankan lewat CLI tersebut — `claude` (Claude Code), `codex` (OpenAI Codex CLI),
-  `gemini` (Gemini CLI) — secara headless di folder proyek. Token akun tetap disimpan CLI-nya sendiri;
-  turboIDE tidak membaca, menyalin, atau menyimpannya.
-  Saklar *Agent boleh edit file* → `--permission-mode acceptEdits` / `--sandbox workspace-write` /
-  `--approval-mode auto_edit`. Setelah agent selesai, file yang berubah dimuat ulang.
-- **API key (bayar per pemakaian)** — *Buat API key…* membuka halaman key vendor; key yang Anda salin
-  terisi dari clipboard dan divalidasi saat kembali ke dialog. Streaming SSE langsung dari turboIDE lewat
-  stack HTTP milik OS; key disimpan di keychain OS (atau dibaca dari `ANTHROPIC_API_KEY` /
-  `OPENAI_API_KEY` / `GEMINI_API_KEY`). Daftar model diambil dari API.
+- **Login** — ikuti panduan CLI-nya, atau klik **Login…** › *Login dengan claude.ai / ChatGPT / Google*. Token akun
+  disimpan CLI itu sendiri; turboIDE tidak membaca, menyalin, atau menyimpannya.
+- **Merujuk file** — `+ File` menulis rujukan ke file yang sedang dibuka di prompt (`@src/Main.java`), `+ Seleksi`
+  ke baris yang diseleksi (`@src/Main.java#L10-20`). File juga bisa diseret ke panel ini.
+- **Hasil kerja agent** langsung tampil: file baru muncul di panel Project, tab yang berubah dimuat ulang.
+- **Salin & tempel** — macOS: ⌘C / ⌘V. Windows & Linux: Ctrl+Shift+C / Ctrl+Shift+V; Ctrl+C menyalin bila ada
+  teks yang diseleksi, selain itu menghentikan program seperti biasa. Ctrl+klik (⌘+klik) membuka tautan.
+- **Tutup & sembunyikan** — selama agent berjalan, Ctrl+Shift+A hanya menyembunyikan panel; tombol × menghentikannya
+  setelah bertanya. Keluar dari CLI kembali ke prompt shell, jadi perintah lain pun bisa dijalankan di sana
+  (Windows: program di folder proyek ditulis `.\nama`, seperti di PowerShell).
 
-Lampirkan file aktif / seleksi dengan tombol `+ File` / `+ Seleksi`; klik kanan blok kode di jawaban untuk
-menyisipkannya ke editor.
+Terminalnya memakai PTY (Windows: ConPTY, jadi butuh Windows 10 versi 1809 atau lebih baru).
+
+**Tanpa CLI — API key (bayar per pemakaian):** di **Login…**, *Buat API key…* membuka halaman key vendor; key yang
+Anda salin terisi dari clipboard dan divalidasi saat kembali ke dialog. Panelnya menjadi chat sederhana dengan jawaban
+streaming langsung dari turboIDE; file aktif / seleksi bisa dilampirkan, dan klik kanan blok kode untuk menyisipkannya
+ke editor. Key disimpan di keychain OS (atau dibaca dari `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`).
 
 ### Git
 
@@ -220,25 +245,39 @@ Sebelum Pull, Commit, dan pindah branch, file yang belum disimpan ditawarkan unt
 
 ## Memori
 
-RAM turboIDE tampil di status bar. Uji otomatis:
+RAM turboIDE tampil di status bar. Terukur di macOS 26 (Apple Silicon, Retina, jendela 1240×800):
 
-```sh
-turboIDE --selftest-memory=50 file.py   # exit 1 bila median RAM > 50 MB
-```
+| Keadaan | 1.1.1 | 1.2.0 |
+|---|--:|--:|
+| 1 file | 45–60 MB | **37 MB** |
+| Proyek + 10 file | 46–62 MB | **38 MB** |
+| File Java 5 MB | 107 MB | **48 MB** |
+| Log 15 MB | 226 MB | **68 MB** |
+| Log 15 MB, setelah ditutup | 228 MB | **39 MB** |
 
-Terukur di macOS 26 (Apple Silicon, Retina, jendela 1240×800, 1–3 file, folder proyek terbuka):
-**±42 MB**. Yang membuatnya ringan:
+Sekitar 21 MB di antaranya dipakai macOS untuk menampilkan jendela, jadi angkanya mengikuti ukuran jendela. Selama
+mengetik macOS memakai ±85 MB lagi dan melepasnya kurang dari satu detik kemudian; label RAM menampilkan pemakaian yang
+menetap. Hasil lengkap, uji kebocoran, angka Linux dan Windows, serta cara mengukurnya ada di
+[docs/uji-memori.md](docs/uji-memori.md).
+
+Yang membuatnya ringan:
 
 - patch wxSTC: cat native, bukan bitmap buffer seukuran jendela (−50 MB di macOS);
 - kursor solid tanpa timer kedip di macOS (default; `editor/caret_blink=1` di `turboide.ini` untuk kedip);
 - semua view digambar ke satu layer dengan backing store sRGB 8-bit, bukan RGBA16F (−17 MB);
+- jendela digambar utuh sampai pernah tampil, supaya macOS tidak menyimpan salinan gambarnya (−15 MB);
+- memori yang sudah dibebaskan langsung dikembalikan ke macOS: `Info.plist` menyalakan mode hemat `malloc` (−6 MB);
 - tombol & bar digambar sendiri (tanpa layer native tambahan), Scintilla tanpa pixmap per-baris;
-- AI box dihancurkan saat ditutup; output dibatasi 5.000 baris; file > 20 MB tanpa highlight;
-- Git dan SSH tunnel lewat git/ssh bawaan sebagai proses terpisah, hanya saat dipakai. RAM idle tetap ±44 MB;
-  jendela History menambah ±14 MB hanya selama terbuka (buffer jendela kedua) dan dilepas saat ditutup.
+- panel Project mengikuti perubahan di disk tanpa menyimpan apa pun: sekali sedetik hanya tanggal folder yang terbuka
+  yang ditanyakan ke OS (beberapa mikrodetik), dan hanya folder yang berubah yang dibaca ulang;
+- file dimuat tanpa catatan Undo dan tanpa salinan sementara, dan saat dimuat ulang hanya bagian yang berubah yang
+  diganti;
+- AI box dihancurkan saat ditutup; output dan riwayat terminal dibatasi 5.000 baris; file > 20 MB tanpa highlight;
+- Git dan SSH tunnel lewat git/ssh bawaan sebagai proses terpisah, hanya saat dipakai. Jendela History menambah ±13 MB
+  selama terbuka.
 
-Sebagian besar sisanya adalah buffer jendela milik OS (±15 MB untuk jendela 1240×800 di Retina),
-jadi angkanya naik-turun mengikuti ukuran jendela.
+AI box yang terbuka menambah ±4 MB. CLI-nya sendiri adalah program terpisah dengan RAM-nya sendiri, sama seperti
+bila dijalankan di terminal (`claude`: ±40 MB saat baru dibuka).
 
 ## Flag uji (untuk CI)
 
@@ -246,8 +285,8 @@ jadi angkanya naik-turun mengikuti ukuran jendela.
 |---|---|
 | `--selftest-memory=MB` | ukur RAM (median 3 sampel) lalu keluar |
 | `--selftest-build=compile\|run\|compilerun [--stdin=teks]` | jalankan build file aktif, cetak Output, keluar |
-| `--selftest-ai=prompt` | kirim prompt dari AI box, cetak chat, keluar |
-| `--selftest-editor` | uji Replace All di komponen editor asli, keluar (exit 1 bila gagal) |
+| `--selftest-ai=prompt` | ketik prompt di AI box, cetak isi panelnya, keluar |
+| `--selftest-editor` | uji Replace All, muat ulang tab, panel Project, dan terminal di komponen asli, keluar (exit 1 bila gagal) |
 | `--screenshot=file.png` | render jendela ke PNG |
 | `--show-ai` | buka AI box saat start |
 
@@ -256,7 +295,7 @@ jadi angkanya naik-turun mengikuti ukuran jendela.
 ## Sengaja tidak ada
 
 LSP/autocomplete, indexing proyek, debugger, Git lanjutan (diff isi file, resolve conflict, stash/rebase,
-panel status live), terminal emulator, plugin, minimap, preview WebView, find-in-files, refactoring,
+panel status live), terminal serbaguna (hanya ada untuk AI box), plugin, minimap, preview WebView, find-in-files, refactoring,
 telemetry, auto-update. Ini menjaga anggaran memori, bukan sekadar memangkas fitur.
 
 ## Lisensi pihak ketiga

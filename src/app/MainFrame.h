@@ -16,7 +16,6 @@
 #include <string>
 
 class ApiBackend;
-class CliBackend;
 class EditorView;
 class FlatToolBar;
 class OutputPanel;
@@ -37,10 +36,11 @@ public:
     bool OpenFile(const wxString& path, int line = -1, int col = 0);
     void OpenFolder(const wxString& dir);
     void StartMemorySelfTest(long limitMb);
-    void StartScreenshot(const wxString& pngPath);  // uji visual: render jendela ke PNG lalu keluar
+    // Uji visual: render jendela ke PNG lalu keluar. now = false: di akhir uji lain yang sedang dijalankan.
+    void StartScreenshot(const wxString& pngPath, bool now);
     // Uji alur build tanpa klik: jalankan aksi pada file aktif, cetak Output, lalu keluar.
     void StartBuildSelfTest(const wxString& action, const wxString& stdinText);
-    void ShowAiOnStart() { ToggleAi(); }
+    void ShowAiOnStart() { OpenAi(); }
     void StartAiSelfTest(const wxString& prompt);
     void StartEditorSelfTest();  // --selftest-editor: uji komponen editor asli, lalu keluar
 
@@ -48,11 +48,13 @@ public:
     wxString AiActiveFileName() override;
     std::string AiActiveFileText(size_t maxBytes, wxString* lang) override;
     std::string AiSelection() override;
+    bool AiSelectedLines(int* first, int* last) override;
+    bool AiSaveActiveFile(wxString* path) override;
     wxString AiWorkDir() override;
     void AiInsertCode(const wxString& code, bool replaceSelection) override;
-    void AiAgentFinished() override;
+    void AiOpenFile(const wxString& path, int line) override;
+    void AiNotify(const wxString& text) override;
     ApiBackend* AiApi() override;
-    CliBackend* AiCli() override;
 
 private:
     // UI
@@ -65,7 +67,8 @@ private:
     void ShowEditorOrWelcome();
     void ShowPane(wxWindow* w, bool show);
     void TogglePane(wxWindow* w);
-    void ToggleAi();
+    void ToggleAi();  // selama agent-nya berjalan, panelnya hanya disembunyikan
+    void OpenAi(bool signIn = false);
     void DestroyAiPanel();
     void SyncMenuChecks();
 
@@ -81,8 +84,11 @@ private:
     void UpdateTab(Document* d);
     void UpdateTitle();
     void UpdateStatus();
+    void SampleRam();
     void UpdateRam();
-    void CheckExternalChanges();
+    bool Reload(Document* d);     // baca ulang dari disk; tab yang tampil tidak berganti
+    void CheckExternalChanges();  // tab yang berubah di disk: muat ulang, atau tanya kalau ada editan
+    void PollDisk();              // tiap detik: tree, tab aktif, dan branch ikut perubahan program lain
     void OnStatusClick(int field, const wxPoint& screenPos);
     void OnEditCommand(wxCommandEvent& e);
     std::string DocHead(Document* d);
@@ -145,13 +151,13 @@ private:
     std::unique_ptr<SshTunnels> m_tunnels;  // SSH tunnel database, dipakai ulang selama hidup
     wxString m_lastTunnel, m_tunnelLabel;   // tunnel yang dipakai run SQL terakhir
     std::unique_ptr<ApiBackend> m_api;
-    std::unique_ptr<CliBackend> m_cli;
 
     wxFileHistory m_history;
     wxMenu* m_recentMenu = nullptr;
     wxFindReplaceData m_findData;
     wxFindReplaceDialog* m_findDlg = nullptr;
-    wxTimer m_ramTimer, m_selfTestTimer;
+    wxTimer m_ramTimer, m_pollTimer, m_selfTestTimer;
+    size_t m_ramLow = 0;  // RAM terkecil sejak label terakhir diperbarui
     long m_selfTestLimit = 0;
     wxString m_shotPath;
     std::vector<double> m_selfSamples;

@@ -38,9 +38,14 @@ std::string StripAnsi(const std::string& s) {
             i = j;
             continue;
         }
-        if (s[i] == '\x1b' && i + 1 < s.size() && s[i + 1] == ']') {  // OSC … BEL
-            size_t j = s.find('\x07', i);
+        if (s[i] == '\x1b' && i + 1 < s.size() && s[i + 1] == ']') {  // OSC, sampai BEL atau "ESC \\"
+            size_t j = s.find_first_of("\x07\x1b", i + 2);
+            if (j != std::string::npos && s[j] == '\x1b') ++j;
             i = j == std::string::npos ? s.size() : j;
+            continue;
+        }
+        if (s[i] == '\x1b' && i + 1 < s.size()) {  // lainnya, mis. ESC ( B dari `tput sgr0`
+            for (++i; i < s.size() && s[i] >= ' ' && s[i] <= '/';) ++i;
             continue;
         }
         out.push_back(s[i]);

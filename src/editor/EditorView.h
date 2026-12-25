@@ -28,7 +28,7 @@ public:
     void SetEolMode(Document* d, int eol);
 
     void ApplyTheme();
-    bool ToggleComment();  // false = bahasa tanpa komentar (JSON)
+    bool ToggleComment();  // false = bahasa tanpa komentar (JSON, log)
     void Reindent();
     void GoToLine(int line, int col = 0);
     void MarkError(int line);
@@ -53,9 +53,11 @@ private:
     void ApplyDocSettings(Document* d);
     void UpdateLineNumberWidth(bool force);
     void ToggleLineComment(int l1, int l2, const wxString& token);
+    int ReplaceChanged(const std::string& text);
     void ToggleBlockComment(int l1, int l2, const wxString& open, const wxString& close);
 
     void OnCharAdded(wxStyledTextEvent& e);
+    void OnStyleNeeded(wxStyledTextEvent& e);
     void OnUpdateUI(wxStyledTextEvent& e);
     void OnModified(wxStyledTextEvent& e);
 

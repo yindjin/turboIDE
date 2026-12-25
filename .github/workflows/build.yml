@@ -33,8 +33,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Batas RAM (MB) untuk --selftest-memory. macOS terukur ±43 MB (Retina,
-          # jendela 1240×800); Windows/Linux longgar dulu, perketat setelah ada angka.
+          # Batas RAM (MB) untuk --selftest-memory. macOS terukur ±42 MB (Retina, jendela 1240×800) bila
+          # binary dijalankan langsung seperti di sini, ±36 MB dari Finder (docs/uji-memori.md).
+          # Windows/Linux longgar dulu, perketat setelah ada angka.
           - { name: Windows x64, os: windows-latest, ram: 40, exe: build/turboIDE.exe }
           - { name: macOS universal, os: macos, ram: 50, exe: build/turboIDE.app/Contents/MacOS/turboIDE }
           - { name: Linux x64 (GTK3), os: ubuntu-24.04, ram: 80, exe: build/turboIDE }
@@ -119,7 +120,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "${{ matrix.exe }}" -ArgumentList "--selftest-memory=${{ matrix.ram }}","tests/UnitTests.cpp" -Wait -PassThru
+          $p = Start-Process -FilePath "${{ matrix.exe }}" -ArgumentList "--selftest-memory=${{ matrix.ram }}","tests/UnitTests.cpp" -Wait -PassThru -RedirectStandardOutput ram.log
+          $out = "$(Get-Content ram.log -Raw)".Trim()
+          Write-Output $out "::notice title=RAM Windows::$out"
           if ($p.ExitCode -ne 0) { Write-Error "RAM melewati batas"; exit 1 }
 
       # Replace All dll. diuji di komponen editor asli (bukan tiruan), lalu app keluar.
@@ -140,8 +143,14 @@ jobs:
         timeout-minutes: 3
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "${{ matrix.exe }}" -ArgumentList "--selftest-editor" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Write-Error "Self-test editor gagal"; exit 1 }
+          $p = Start-Process -FilePath "${{ matrix.exe }}" -ArgumentList "--selftest-editor" -Wait -PassThru -RedirectStandardOutput editor.log
+          $log = @(Get-Content editor.log)
+          $log
+          if ($p.ExitCode -ne 0) {
+            $gagal = (($log | Where-Object { $_ -notmatch '\] ok ' } | Select-Object -Last 25) -replace '%', '%25') -join '%0A'
+            Write-Output "::error title=Editor Windows (exit $($p.ExitCode))::$gagal"
+            exit 1
+          }
 
       - name: Package
         run: bash .github/scripts/package.sh

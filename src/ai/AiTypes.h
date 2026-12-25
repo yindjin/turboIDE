@@ -40,22 +40,11 @@ struct AiRequest {
     wxString model;
     std::vector<AiMessage> history;  // pesan terakhir = pesan baru dari user
     std::string system;
-    wxString cwd;
-    bool allowEdits = false;  // mode CLI: agent boleh mengubah file proyek
 };
 
 struct AiCallbacks {
     std::function<void(const std::string&)> onText;   // potongan jawaban (streaming)
-    std::function<void(const std::string&)> onInfo;   // aktivitas agent: baca/edit file, perintah
+    std::function<void(const std::string&)> onInfo;   // mis. dihentikan pengguna
     std::function<void(const std::string&)> onError;
     std::function<void()> onDone;
-};
-
-class AiBackend {
-public:
-    virtual ~AiBackend() = default;
-    virtual bool Start(const AiRequest& r, AiCallbacks cb, wxString* err) = 0;
-    virtual void Cancel() = 0;
-    virtual void Detach() = 0;  // lepas callback (panel ditutup)
-    virtual bool Busy() const = 0;
 };

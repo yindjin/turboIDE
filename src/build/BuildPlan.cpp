@@ -406,6 +406,48 @@ void PlanNode(Ctx& c) {
     if (c.r.action != BuildAction::Compile) c.plan.steps.push_back(Step("node", Args({node, c.file}), CwdFor(c)));
 }
 
+void PlanShell(Ctx& c) {
+    // Shell dari baris "#!" skripnya, seperti saat dijalankan dari terminal; tanpa itu dari ekstensinya.
+    Shebang bang = ParseShebang(c.r.text.data(), c.r.text.size());
+    if (!IsShellProgram(bang.program)) {
+        const wxString file = c.file.AfterLast(wxFileName::GetPathSeparator()).Lower();
+        bang = {};
+        bang.program = file.EndsWith(".zsh") || file.StartsWith(".z") ? "zsh" : file.EndsWith(".ksh") ? "ksh" : "bash";
+    }
+    wxString shell, script = c.file;
+#ifdef __WXMSW__
+    if (bang.program != "zsh") bang.program = "bash";  // Git Bash juga menjalankan skrip sh/dash/ksh
+    script.Replace("\\", "/");                         // supaya dirname "$0" di dalam skrip benar
+#else
+    // Tanpa ini pesannya menyesatkan ("unexpected end of file"). Git Bash di Windows menerima CRLF.
+    const size_t firstEol = c.r.text.find('\n');
+    if (firstEol != std::string::npos && firstEol > 0 && c.r.text[firstEol - 1] == '\r') {
+        c.plan.error = "Skrip ini memakai akhir baris CRLF (Windows), yang ditolak shell. "
+                       "Klik CRLF di status bar, pilih LF, lalu jalankan lagi.";
+        return;
+    }
+    if (bang.program != "bash" || toolchains::Override("bash").empty()) shell = wxString::FromUTF8(bang.path);
+    if (!wxFileName::IsFileExecutable(shell)) shell.clear();
+#endif
+    if (shell.empty() && bang.program == "bash" && !Need(c.plan, "bash", &shell)) return;
+    if (shell.empty()) shell = toolchains::Find(bang.program);
+    if (shell.empty()) {
+        c.plan.error = wxString::FromUTF8(bang.program) + " tidak ditemukan di PATH (diminta oleh skrip ini).";
+        return;
+    }
+    c.plan.label = wxString("Shell · ") + wxString::FromUTF8(bang.program);
+    BuildStep check = Step(bang.program + " -n", Args({shell, "-n", script}), c.dir);
+    BuildStep run = Step(bang.program, Args({shell}), CwdFor(c));
+    for (const std::string& a : bang.args) run.argv.Add(wxString::FromUTF8(a));
+    run.argv.Add(script);
+    // Dengan TERM=dumb milik Runner, `clear` dan `tput setaf 1` gagal, dan skrip ber-`set -e` ikut
+    // berhenti. Kode warnanya sendiri dibuang Runner.
+    run.env["TERM"] = "xterm-256color";
+    check.errCtx.script = run.errCtx.script = script.utf8_string();
+    if (c.r.action == BuildAction::Compile || c.r.action == BuildAction::CompileRun) c.plan.steps.push_back(check);
+    if (c.r.action != BuildAction::Compile) c.plan.steps.push_back(run);
+}
+
 void PlanRust(Ctx& c) {
     wxString root = FindUp(c.dir, {"Cargo.toml"});
     if (!root.empty()) {
@@ -633,6 +675,7 @@ BuildPlan MakeBuildPlan(const BuildRequest& r) {
         case LangId::Python: PlanPython(c); break;
         case LangId::PHP: PlanPhp(c); break;
         case LangId::JavaScript: PlanNode(c); break;
+        case LangId::Shell: PlanShell(c); break;
         case LangId::Rust: PlanRust(c); break;
         case LangId::Dart: PlanDart(c); break;
         case LangId::MySQL:
@@ -642,7 +685,8 @@ BuildPlan MakeBuildPlan(const BuildRequest& r) {
             else plan.openUrl = wxFileName::FileNameToURL(fn);
             break;
         default:
-            plan.error = "Tidak ada perintah compile/run untuk Plain Text. Ganti bahasa lewat status bar bila perlu.";
+            plan.error = wxString::Format("Tidak ada perintah compile/run untuk %s. Ganti bahasa lewat status bar bila perlu.",
+                                          GetLang(lang).name);
             break;
     }
     return plan;

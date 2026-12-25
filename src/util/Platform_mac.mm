@@ -2,7 +2,9 @@
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 
+#include <wx/bitmap.h>
 #include <wx/window.h>
 
 namespace platform {
@@ -120,10 +122,47 @@ void BringToFront() {
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+void ShowBitmap(wxWindow* w, const wxBitmap& bmp) {
+    @autoreleasepool {
+        NSView* view = (NSView*)w->GetHandle();
+        view.wantsLayer = YES;
+        view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+        view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;  // selama jendela digeser ukurannya
+        view.layer.backgroundColor = w->GetBackgroundColour().GetCGColor();
+        if (!bmp.IsOk()) return;
+        CGImageRef img = bmp.CreateCGImage();
+        view.layer.contentsScale = bmp.GetScaleFactor();
+        view.layer.contents = (id)img;
+        CGImageRelease(img);
+    }
+}
+
+// Bila jendela digambar ulang SEBAGIAN sebelum tampil di layar, Core Animation menyalin seluruh gambarnya lewat CPU dan
+// salinan itu tetap di heap selama aplikasi berjalan: ±15 MB untuk 1240×800 di Retina. Terjadi di sebagian pembukaan
+// biasa, dan selalu bila dibuka saat aplikasi lain layar penuh. Gambar ulang penuh tidak membutuhkan salinan itu.
+static void (*s_viewWillDraw)(id, SEL) = nullptr;
+
+static void DrawFullyUntilShown(NSView* view, SEL cmd) {
+    static char shownKey;
+    s_viewWillDraw(view, cmd);
+    NSWindow* win = view.window;
+    if (!win || view != win.contentView || objc_getAssociatedObject(win, &shownKey)) return;
+    if (win.occlusionState & NSWindowOcclusionStateVisible)
+        objc_setAssociatedObject(win, &shownKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [view setNeedsDisplay:YES];
+}
+
 void FlattenWindowLayers(wxWindow* topLevel) {
     NSView* view = (NSView*)topLevel->GetHandle();
     if (!view || !view.window) return;
     NSWindow* win = view.window;
+    Class cls = NSClassFromString(@"wxNSView");
+    if (!s_viewWillDraw && cls && [win.contentView isKindOfClass:cls]) {
+        Method m = class_getInstanceMethod(cls, @selector(viewWillDraw));
+        // hanya milik wxNSView sendiri: jangan sampai mengganti metode NSView untuk semua kontrol
+        if (m && m != class_getInstanceMethod([NSView class], @selector(viewWillDraw)))
+            s_viewWillDraw = (void (*)(id, SEL))method_setImplementation(m, (IMP)DrawFullyUntilShown);
+    }
     // Backing store 8-bit/kanal (4 B/piksel). Tanpa ini AppKit bisa memilih
     // RGBA16F (8 B/piksel) di layar wide-color, menggandakan memori jendela.
     [win setDepthLimit:NSWindowDepthTwentyfourBitRGB];

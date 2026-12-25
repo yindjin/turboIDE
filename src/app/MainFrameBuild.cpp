@@ -2,11 +2,13 @@
 #include "app/MainFrame.h"
 
 #include "ai/ApiBackend.h"
-#include "ai/CliBackend.h"
+#include "ai/ChatBox.h"
 #include "app/Ids.h"
+#include "app/SelfTest.h"
 #include "build/Runner.h"
 #include "build/SshTunnel.h"
 #include "editor/EditorView.h"
+#include "term/TermView.h"
 #include "ui/Dialogs.h"
 #include "ui/FlatToolBar.h"
 #include "ui/OutputPanel.h"
@@ -237,6 +239,22 @@ std::string MainFrame::AiSelection() {
     return m_editor->RawText(a, std::min(b, a + 100 * 1024));
 }
 
+bool MainFrame::AiSelectedLines(int* first, int* last) {
+    const int a = m_editor->GetSelectionStart(), b = m_editor->GetSelectionEnd();
+    if (!Active() || a == b) return false;
+    *first = m_editor->LineFromPosition(a) + 1;
+    // Seleksi yang berakhir di awal baris tidak memuat baris itu.
+    *last = std::max(*first, m_editor->LineFromPosition(b) + (m_editor->GetColumn(b) > 0 ? 1 : 0));
+    return true;
+}
+
+bool MainFrame::AiSaveActiveFile(wxString* path) {
+    Document* d = Active();
+    if (!d || (d->modified && !d->path.empty() && !Save(d, false))) return false;
+    *path = d->path;
+    return true;
+}
+
 wxString MainFrame::AiWorkDir() {
     if (!m_projectDir.empty()) return m_projectDir;
     if (Active() && !Active()->path.empty()) return wxFileName(Active()->path).GetPath();
@@ -250,19 +268,16 @@ void MainFrame::AiInsertCode(const wxString& code, bool replaceSelection) {
     m_editor->SetFocus();
 }
 
-void MainFrame::AiAgentFinished() {
-    CheckExternalChanges();
-    m_tree->RefreshTree();
+void MainFrame::AiOpenFile(const wxString& path, int line) {
+    if (wxFileName::DirExists(path)) platform::RevealInFileManager(path);
+    else OpenFile(path, line);
 }
+
+void MainFrame::AiNotify(const wxString& text) { m_status->SetMessage(text); }
 
 ApiBackend* MainFrame::AiApi() {
     if (!m_api) m_api = std::make_unique<ApiBackend>();
     return m_api.get();
-}
-
-CliBackend* MainFrame::AiCli() {
-    if (!m_cli) m_cli = std::make_unique<CliBackend>();
-    return m_cli.get();
 }
 
 // --- uji memori (dipakai CI) --------------------------------------------------
@@ -273,8 +288,9 @@ void MainFrame::StartMemorySelfTest(long limitMb) {
     m_selfTestTimer.StartOnce(2500);
 }
 
-void MainFrame::StartScreenshot(const wxString& pngPath) {
+void MainFrame::StartScreenshot(const wxString& pngPath, bool now) {
     m_shotPath = pngPath;
+    if (!now) return;
     if (m_selfTestLimit == 0) m_selfTestLimit = 100000;  // pakai jalur keluar self-test, tanpa batas RAM
     m_selfTestTimer.SetOwner(this);
     m_selfTestTimer.StartOnce(2500);
@@ -370,6 +386,7 @@ void MainFrame::StartEditorSelfTest() {
         const bool undoOk = ed->GetText() == "a;;;;b";
         fails += undoOk ? 0 : 1;
         wxPrintf("[editor] %s satu Undo mengembalikan Replace All\n", undoOk ? "ok   " : "GAGAL");
+        fails += RunComponentSelfTest(host);
         host->Destroy();
         wxPrintf("[editor] selesai: %d gagal\n", fails);
         fflush(stdout);
@@ -381,21 +398,26 @@ void MainFrame::StartEditorSelfTest() {
 
 void MainFrame::StartAiSelfTest(const wxString& prompt) {
     if (m_selfTestLimit == 0) m_selfTestLimit = 100000;
-    if (!m_ai) ToggleAi();
+    if (!m_ai) OpenAi();
     CallAfter([this, prompt] {
-        m_ai->onTurnDone = [this] {
-            wxString chat = m_ai->ChatText();
+        const auto finish = [this](const wxString& text, bool ok) {
             if (!m_shotPath.empty()) {
                 Update();
                 platform::SnapshotWindow(this, m_shotPath);
                 m_shotPath.clear();
             }
-            wxPrintf("----- CHAT -----\n%s\n----- END CHAT -----\n", chat);
+            wxPrintf("----- AI -----\n%s\n----- END AI -----\n", text);
             fflush(stdout);
             extern void SetAppExitCode(int);
-            SetAppExitCode(chat.Contains("⚠") ? 1 : 0);
+            SetAppExitCode(ok ? 0 : 1);
             CallAfter([this] { Close(true); });
         };
-        m_ai->SendForTest(prompt);
+        if (ChatBox* chat = m_ai->Chat()) {
+            chat->onTurnDone = [chat, finish] { finish(chat->ChatText(), !chat->ChatText().Contains("⚠")); };
+            chat->SendForTest(prompt);
+        } else {
+            const bool ok = TypeIntoTerminal(m_ai->Terminal(), prompt);
+            finish(m_ai->Terminal()->Text(), ok);
+        }
     });
 }

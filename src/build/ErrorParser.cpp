@@ -65,9 +65,30 @@ bool HasAny(const std::string& line, const std::vector<const char*>& needles) {
     return needles.empty();
 }
 
+// bash & ksh "x.sh: line 12: pesan" (kata "line" mengikuti bahasa sistem), dash "x.sh: 12: pesan",
+// zsh "x.sh:12: pesan", ksh "x.sh: syntax error at line 12: pesan", mksh "x.sh[12]: pesan".
+bool ParseShell(const std::string& line, const ErrorContext& ctx, ErrorLoc* out) {
+    size_t end = 0;  // akhir nama file: skrip yang dijalankan, atau skrip lain yang dipanggilnya
+    if (!ctx.script.empty() && line.compare(0, ctx.script.size(), ctx.script) == 0) end = ctx.script.size();
+    for (const char* ext : {".sh:", ".sh[", ".bash:", ".zsh:", ".ksh:", ".ksh["}) {
+        const size_t p = end ? std::string::npos : line.find(ext);
+        if (p != std::string::npos && p > 0) end = line.find_first_of(":[", p);
+    }
+    if (end == 0) return false;
+    static const std::regex re(R"re(^(?:: ?(?:[^\s:\d]+ |syntax error at line )?(\d+)|\[(\d+)\]): )re",
+                               std::regex::ECMAScript | std::regex::optimize);
+    std::smatch m;
+    if (!std::regex_search(line.begin() + end, line.end(), m, re)) return false;
+    out->file = Resolve(line.substr(0, end), ctx);
+    out->line = Num(m[1].matched ? m[1] : m[2]);
+    out->warning = line.find(": warning: ", end) != std::string::npos;
+    return out->line > 0;
+}
+
 }  // namespace
 
 static bool ParseImpl(const std::string& line, const ErrorContext& ctx, ErrorLoc* out) {
+    if (ParseShell(line, ctx, out)) return true;
     std::smatch m;
     for (const Pattern& p : Patterns()) {
         if (!HasAny(line, p.needles) || !std::regex_search(line, m, p.re)) continue;

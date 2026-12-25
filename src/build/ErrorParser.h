@@ -12,10 +12,11 @@ struct ErrorLoc {
 
 struct ErrorContext {
     wxString cwd;        // untuk path relatif
+    std::string script;  // skrip shell yang dijalankan: awal pesan error-nya
     wxString stdinFile;  // SQL lewat stdin: pesan merujuk file ini
     int lineOffset = 0;  // seleksi SQL dimulai di baris ini
 };
 
 // Kenali baris error/warning dari javac, Maven, Gradle, Ant, Python, PHP,
-// rustc/cargo, Node, psql, mysql. Klik baris di Output → lompat ke file:baris.
+// rustc/cargo, Node, shell, psql, mysql. Klik baris di Output → lompat ke file:baris.
 bool ParseErrorLine(const std::string& line, const ErrorContext& ctx, ErrorLoc* out);

@@ -6,6 +6,8 @@
 #include <wx/settings.h>
 #include <wx/stc/stc.h>
 
+#include <algorithm>
+
 namespace {
 
 Theme MakeDark() {
@@ -45,6 +47,9 @@ Theme MakeDark() {
     t.constant = wxColour("#fab387");
     t.escape = wxColour("#f5c2e7");
     t.regex = wxColour("#f5c2e7");
+    const uint32_t ansi[16] = {0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de,
+                               0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8};
+    std::copy(ansi, ansi + 16, t.ansi);
     return t;
 }
 
@@ -85,6 +90,9 @@ Theme MakeWhite() {
     t.constant = wxColour("#fe640b");
     t.escape = wxColour("#ea76cb");
     t.regex = wxColour("#ea76cb");
+    const uint32_t ansi[16] = {0x5c5f77, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xacb0be,
+                               0x6c6f85, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xbcc0cc};
+    std::copy(ansi, ansi + 16, t.ansi);
     return t;
 }
 
@@ -137,6 +145,7 @@ wxColour Theme::For(Tok t) const {
         case Tok::Error: return error;
         case Tok::Escape: return escape;
         case Tok::Regex: return regex;
+        case Tok::Dim: return comment;
         case Tok::Default: break;
     }
     return text;
@@ -202,7 +211,12 @@ void ApplyEditor(wxStyledTextCtrl* stc, LangId lang, bool withMargins) {
     stc->StyleClearAll();
     for (const StyleMap& m : L.styles) {
         stc->StyleSetForeground(m.style, t.For(m.tok));
-        if (m.tok == Tok::Comment) stc->StyleSetItalic(m.style, true);
+        if (m.tok == Tok::Comment || (m.attr & kItalic)) stc->StyleSetItalic(m.style, true);
+        if (m.attr & kBold) stc->StyleSetBold(m.style, true);
+        if (m.attr & kBlock) {
+            stc->StyleSetBackground(m.style, t.codeBg);
+            stc->StyleSetEOLFilled(m.style, true);
+        }
     }
     // Style bawaan Scintilla direset oleh StyleClearAll, jadi diset ulang.
     stc->StyleSetBackground(wxSTC_STYLE_LINENUMBER, t.bg);
@@ -234,7 +248,8 @@ void ApplyEditor(wxStyledTextCtrl* stc, LangId lang, bool withMargins) {
         stc->SetMarginType(kMarginFold, wxSTC_MARGIN_SYMBOL);
         stc->SetMarginMask(kMarginFold, wxSTC_MASK_FOLDERS);
         stc->SetMarginSensitive(kMarginFold, true);
-        stc->SetMarginWidth(kMarginFold, L.lexer == wxSTC_LEX_NULL ? 0 : stc->FromDIP(14));
+        const bool folds = L.lexer != wxSTC_LEX_NULL && L.lexer != wxSTC_LEX_CONTAINER;
+        stc->SetMarginWidth(kMarginFold, folds ? stc->FromDIP(14) : 0);
         stc->SetMarginLeft(stc->FromDIP(4));
         const wxColour fg = t.lineNo, bg = t.bg;
         stc->MarkerDefine(wxSTC_MARKNUM_FOLDEROPEN, wxSTC_MARK_ARROWDOWN, fg, fg);

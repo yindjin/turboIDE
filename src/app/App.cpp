@@ -113,6 +113,11 @@ public:
         sa.sa_flags = SA_RESTART;
         sigaction(SIGPIPE, &sa, nullptr);
 #endif
+#ifdef __WXOSX__
+        // Dari Info.plist, hanya untuk malloc aplikasi ini (dibaca sebelum main). Dihapus supaya program hasil Run,
+        // git, dan terminal AI tidak ikut mewarisinya.
+        unsetenv("MallocSpaceEfficient");
+#endif
         SetAppName("turboIDE");
         SetAppDisplayName("turboIDE");
         SetVendorName("turboIDE");
@@ -194,7 +199,7 @@ public:
         if (m_showAi) m_frame->ShowAiOnStart();
         if (!m_build.empty()) m_frame->StartBuildSelfTest(m_build, m_stdin);
         if (!m_aiPrompt.empty()) m_frame->StartAiSelfTest(m_aiPrompt);
-        if (!m_shot.empty()) m_frame->StartScreenshot(m_shot);
+        if (!m_shot.empty()) m_frame->StartScreenshot(m_shot, m_build.empty() && m_aiPrompt.empty());
         if (m_editorTest) m_frame->StartEditorSelfTest();
         return true;
     }
